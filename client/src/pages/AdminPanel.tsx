@@ -235,7 +235,12 @@ const AdminPanel = () => {
               <span className="hidden max-w-[16rem] truncate text-xs text-muted-foreground sm:block" title={user?.email}>
                 {user?.email}
               </span>
-              <Button variant="outline" size="sm" onClick={signOut}>
+              <Button variant="outline" size="sm" onClick={() => {
+                if (import.meta.env.DEV && EDITORIAL_PANEL_ENABLED) {
+                  void fetch('/api/editorial-ai/session', { method: 'DELETE', credentials: 'same-origin' }).catch(() => {});
+                }
+                void signOut();
+              }}>
                 <LogOut className="h-4 w-4" />
                 Sair
               </Button>

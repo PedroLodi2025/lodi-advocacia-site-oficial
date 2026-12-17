@@ -32,30 +32,44 @@ export const slugifyEditorialTitle = (title: string): string =>
 export const isEditorialSlugReservedByHistoricalRoute = (slug: string): boolean =>
   Object.values(editorialArticleRoutes).some((route) => route.split('/').pop() === slug);
 
-const emptyImage = (image: EditorialAssetReference): EditorialAssetReference => ({ ...image, alt: '' });
-
 const getCatalogAssetAlt = (categoryId: LegalAreaId, src: string, currentAlt: string): string => {
-  if (currentAlt.trim().length >= 5) return currentAlt;
+  if (currentAlt.trim().length >= 5 && currentAlt.length <= 300) return currentAlt;
   const category = getLegalAreaCatalogEntry(categoryId);
   const catalogAsset = [category.banner, ...category.editorialImages].find((asset) => asset.src === src);
   return catalogAsset?.alt ?? currentAlt;
+};
+
+/**
+ * Completa somente ALT de ativos que ainda pertencem ao catálogo selecionado.
+ * Ativos próprios e descrições manuais válidas nunca são substituídos.
+ */
+export const hydrateCatalogImageAlts = (draft: EditorialArticleDraft): EditorialArticleDraft => {
+  const hydrateAsset = <T extends EditorialAssetReference>(asset: T): T => ({
+    ...asset,
+    alt: getCatalogAssetAlt(draft.category_id, asset.src, asset.alt),
+  });
+  return {
+    ...draft,
+    hero: hydrateAsset(draft.hero),
+    blocks: draft.blocks.map((block) => ({ ...block, image: hydrateAsset(block.image) })) as [EditorialBlock, EditorialBlock, EditorialBlock],
+  };
 };
 
 const defaultBlocks = (images: readonly EditorialAssetReference[]): [EditorialBlock, EditorialBlock, EditorialBlock] => [
   {
     subtitle: '',
     text: '',
-    image: emptyImage(images[0]),
+    image: { ...images[0] },
   },
   {
     subtitle: '',
     text: '',
-    image: emptyImage(images[1]),
+    image: { ...images[1] },
   },
   {
     subtitle: '',
     text: '',
-    image: emptyImage(images[2]),
+    image: { ...images[2] },
   },
 ];
 
@@ -92,28 +106,17 @@ export const createInitialEditorialDraft = (categoryId: LegalAreaId = 'banking')
 };
 
 export const changeEditorialCategory = (draft: EditorialArticleDraft, categoryId: LegalAreaId): EditorialArticleDraft => {
-  const hero: EditorialHeroReference = {
-    ...draft.hero,
-    alt: getCatalogAssetAlt(categoryId, draft.hero.src, draft.hero.alt),
-  };
-  return {
+  return hydrateCatalogImageAlts({
     ...draft,
     category_id: categoryId,
-    hero,
     seo: {
       ...draft.seo,
       canonical_path: draft.slug ? `/artigos/${draft.slug}` : '',
     },
-  };
+  });
 };
 
-export const hydrateEditorialDraft = (draft: EditorialArticleDraft): EditorialArticleDraft => ({
-  ...draft,
-  hero: {
-    ...draft.hero,
-    alt: getCatalogAssetAlt(draft.category_id, draft.hero.src, draft.hero.alt),
-  },
-});
+export const hydrateEditorialDraft = (draft: EditorialArticleDraft): EditorialArticleDraft => hydrateCatalogImageAlts(draft);
 
 export const getEditorialCategoryImageIssues = (draft: EditorialArticleDraft): EditorialValidationIssue[] => {
   const category = getLegalAreaCatalogEntry(draft.category_id);

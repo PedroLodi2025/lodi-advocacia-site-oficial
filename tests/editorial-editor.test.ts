@@ -9,6 +9,7 @@ import {
   getEditorialCategoryImageIssues,
   getEditorialStepIssues,
   hydrateEditorialDraft,
+  hydrateCatalogImageAlts,
   slugifyEditorialTitle,
 } from '../client/src/lib/editorialEditorModel';
 import {
@@ -148,6 +149,21 @@ describe('S6-D-C — editor editorial manual', () => {
     );
   });
 
+  it('preenche ALT dos três blocos pelo ativo efetivo e preserva ALT manual válido', () => {
+    const draft = createInitialEditorialDraft('previdenciario');
+    assert.deepEqual(draft.blocks.map((block) => block.image.alt), LEGAL_AREA_CATALOG.previdenciario.editorialImages.map((image) => image.alt));
+    const incomplete = {
+      ...draft,
+      hero: { ...draft.hero, alt: '' },
+      blocks: draft.blocks.map((block, index) => ({ ...block, image: { ...block.image, alt: index === 0 ? 'Descrição manual revisada pelo advogado' : '' } })) as typeof draft.blocks,
+    };
+    const hydrated = hydrateCatalogImageAlts(incomplete);
+    assert.equal(hydrated.hero.alt, LEGAL_AREA_CATALOG.previdenciario.editorialImages[0].alt);
+    assert.equal(hydrated.blocks[0].image.alt, 'Descrição manual revisada pelo advogado');
+    assert.equal(hydrated.blocks[1].image.alt, LEGAL_AREA_CATALOG.previdenciario.editorialImages[1].alt);
+    assert.equal(hydrateEditorialDraft(incomplete).blocks[2].image.alt, LEGAL_AREA_CATALOG.previdenciario.editorialImages[2].alt);
+  });
+
   it('aceita imagem própria com sugestão editável e preserva o ALT durante a troca de categoria', () => {
     const draft = completeDraft();
     const alt = suggestEditorialAltFromFilename('partilha-imovel.webp');
@@ -217,7 +233,24 @@ describe('S6-D-C — editor editorial manual', () => {
     assert.match(media, /EDITORIAL_WATERMARK_SOURCE/);
     assert.doesNotMatch(media, /btoa|data:image/);
     assert.doesNotMatch(editor, /Gemma|Qwen|Bionic|llama\.cpp/);
-    assert.doesNotMatch(editor, /button[^>]*>[^<]*Gerar/i);
+    assert.match(editor, /assistantEnabled = import\.meta\.env\.DEV && EDITORIAL_DRAFTS_MODE === 'emulator'/);
+    assert.match(editor, /\{assistantEnabled && <EditorialAiAvailability/);
+    assert.match(editor, /Sugerir área/);
+    assert.match(editor, /Alterar área jurídica\?/);
+    assert.match(editor, /editorial-assistant-menu/);
+    assert.match(editor, /Editar com assistente/);
+    assert.match(editor, /ChevronDown/);
+    assert.match(editor, /Gere novamente/);
+    assert.match(editor, /aria-describedby=\{`assistant-tooltip-\$\{target\}`\}/);
+    assert.match(editor, /AutoResizeTextarea/);
+    assert.match(editor, /Fontes oficiais recomendadas/);
+    assert.match(editor, /não constituem resultado de pesquisa automatizada/);
+    assert.match(editor, /EditorialConfirmationModal/);
+    assert.match(editor, /Substituir conteúdo do artigo\?/);
+    assert.match(editor, /Os textos atuais serão substituídos pelo conteúdo gerado/);
+    assert.match(editor, /Substituir conteúdo/);
+    assert.doesNotMatch(editor, /window\.confirm\('Substituir os textos preenchidos/);
+    assert.doesNotMatch(editor, /Fontes oficiais automáticas/);
     assert.doesNotMatch(editor, /button[^>]*>[^<]*Agendar/i);
   });
 });
