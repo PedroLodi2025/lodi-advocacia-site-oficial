@@ -46,7 +46,7 @@ const LegalPageLayout = ({ page }: LegalPageLayoutProps) => {
 
     const cleanupMeta = [
       setMeta('meta[name="description"]', 'name', page.seo.description),
-      setMeta('meta[name="robots"]', 'name', 'index,follow'),
+      setMeta('meta[name="robots"]', 'name', page.seo.robots ?? 'index,follow'),
       setMeta('meta[property="og:type"]', 'property', 'website'),
       setMeta('meta[property="og:title"]', 'property', page.seo.title),
       setMeta('meta[property="og:description"]', 'property', page.seo.description),
@@ -93,11 +93,13 @@ const LegalPageLayout = ({ page }: LegalPageLayoutProps) => {
             <div
               className={[
                 'legal-page__hero-title-content',
+                page.dynamicTitle ? 'legal-page__hero-title-content--dynamic' : '',
                 page.heroTitleLines && page.heroTitleLines.length >= 3 ? 'legal-page__hero-title-content--three-lines' : '',
+                page.heroTitleNeedsShortTitle ? 'legal-page__hero-title-content--needs-short-title' : '',
               ].filter(Boolean).join(' ')}
             >
-              <h1 id="legal-page-title">
-                {page.heroTitleLines?.map((line) => <span className="legal-page__hero-title-line" key={line}>{line}</span>) ?? page.title}
+              <h1 id="legal-page-title" aria-label={page.title}>
+                {page.heroTitleLines?.map((line, index) => <span className="legal-page__hero-title-line" aria-hidden="true" key={`${line}-${index}`}>{line}</span>) ?? page.title}
               </h1>
             </div>
           </div>

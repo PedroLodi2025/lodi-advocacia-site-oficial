@@ -63,6 +63,176 @@ service cloud.firestore {
             && newValue.matches('^https?://.+$'));
     }
 
+    // =========================================================================
+    // 3A. MODELO EDITORIAL S6-D-B (COLEÇÕES LOCAIS / FUTURAS)
+    // =========================================================================
+    // Estas funções apenas preparam a fonte de regras versionada. Nenhuma regra
+    // é publicada no Firebase real nesta etapa. A coleção `articles` abaixo
+    // permanece com seu contrato legado e não usa estas funções.
+    function isEditorialCategory(value) {
+      return value is string
+        && value in ['banking', 'labor', 'family', 'consumer', 'previdenciario'];
+    }
+
+    function isEditorialStatus(value) {
+      return value is string
+        && value in ['draft', 'review', 'scheduled', 'published', 'archived'];
+    }
+
+    function isEditorialString(value, minimum, maximum) {
+      return value is string
+        && value.size() >= minimum
+        && value.size() <= maximum;
+    }
+
+    function isEditorialAsset(value) {
+      return value is map
+        && value.kind in ['local', 'r2']
+        && value.src is string
+        && (value.src.matches('^/[^/].*$')
+            || value.src.matches('^https://media\\.lodiadvocacia\\.com\\.br/.+$'))
+        && isEditorialString(value.alt, 5, 300)
+        && value.format == 'webp'
+        && value.width == 1200
+        && value.height == 800
+        && value.watermarked == true
+        && (!('mode' in value) || value.mode in ['category-banner', 'editorial-image']);
+    }
+
+    function isEditorialBlock(value) {
+      return value is map
+        && isEditorialString(value.subtitle, 3, 160)
+        && isEditorialString(value.text, 20, 12000)
+        && isEditorialBlockImage(value.image);
+    }
+
+    // Os ativos dos blocos mantêm as garantias de origem, formato e texto
+    // alternativo. Dimensões e marca d’água já são validadas pelo modelo
+    // TypeScript antes da gravação; o destaque da publicação continua usando a
+    // validação completa de isEditorialAsset.
+    function isEditorialBlockImage(value) {
+      return value is map
+        && value.kind in ['local', 'r2']
+        && value.src is string
+        && (value.src.matches('^/[^/].*$')
+            || value.src.matches('^https://media\\.lodiadvocacia\\.com\\.br/.+$'))
+        && isEditorialString(value.alt, 5, 300)
+        && value.format == 'webp';
+    }
+
+    function isEditorialFaq(value) {
+      // Firestore Rules não possui iteração sobre listas. O cliente valida cada
+      // item; a camada de regras limita o tipo e a quantidade do conjunto.
+      return value is list && value.size() <= 20;
+    }
+
+    function isEditorialSeo(value) {
+      return value is map
+        && isEditorialString(value.title, 5, 180)
+        && isEditorialString(value.description, 20, 320)
+        && value.canonical_path is string
+        && value.canonical_path.matches('^/artigos/[a-z0-9]+(-[a-z0-9]+)*$')
+        && (!('og_image' in value) || isEditorialAsset(value.og_image));
+    }
+
+    function isEditorialContent(data) {
+      return data.schema_version == 1
+        && isEditorialString(data.title, 5, 180)
+        && isEditorialCategory(data.category_id)
+        && isEditorialString(data.summary, 20, 500)
+        && data.slug is string
+        && data.slug.matches('^[a-z0-9]+(-[a-z0-9]+)*$')
+        && data.slug.size() <= 120
+        && data.hero is map
+        && data.hero.kind in ['local', 'r2']
+        && data.hero.src is string
+        && (data.hero.src.matches('^/[^/].*$')
+            || data.hero.src.matches('^https://media\\.lodiadvocacia\\.com\\.br/.+$'))
+        && isEditorialString(data.hero.alt, 5, 300)
+        && data.hero.format == 'webp'
+        && data.hero.width == 1200
+        && data.hero.height == 800
+        && data.hero.watermarked == true
+        && data.hero.mode in ['category-banner', 'editorial-image']
+        && data.blocks is list
+        && data.blocks.size() == 3
+        && isEditorialBlock(data.blocks[0])
+        && isEditorialBlock(data.blocks[1])
+        && isEditorialBlock(data.blocks[2])
+        && isEditorialFaq(data.faq)
+        && data.seo is map
+        && isEditorialString(data.seo.title, 5, 180)
+        && isEditorialString(data.seo.description, 20, 320)
+        && data.seo.canonical_path is string
+        && data.seo.canonical_path.matches('^/artigos/[a-z0-9]+(-[a-z0-9]+)*$')
+        && data.seo.canonical_path == '/artigos/' + data.slug;
+    }
+
+    function isValidEditorialDraft(data) {
+      return data.keys().hasOnly([
+          'schema_version', 'title', 'category_id', 'summary', 'slug', 'hero',
+          'blocks', 'faq', 'seo', 'status', 'revision', 'created_at',
+          'updated_at', 'scheduled_at', 'reviewed_at', 'reviewed_by',
+          'legacy_article_id'
+        ])
+        && data.schema_version == 1
+        && isEditorialContent(data)
+        && data.category_id in ['banking', 'labor', 'family', 'consumer', 'previdenciario']
+        && data.slug is string
+        && data.slug.matches('^[a-z0-9]+(-[a-z0-9]+)*$')
+        && data.slug.size() <= 120
+        && data.blocks is list
+        && data.blocks.size() == 3
+        && data.faq is list
+        && data.faq.size() <= 20
+        && isEditorialStatus(data.status)
+        && data.revision is int
+        && data.revision >= 1
+        && data.created_at is timestamp
+        && data.updated_at is timestamp
+        && (!('scheduled_at' in data) || data.scheduled_at is timestamp)
+        && (!('reviewed_at' in data) || data.reviewed_at is timestamp)
+        && (!('reviewed_by' in data) || isEditorialString(data.reviewed_by, 1, 128))
+        && (!('legacy_article_id' in data) || isEditorialString(data.legacy_article_id, 1, 128));
+    }
+
+    function isValidEditorialPublication(data) {
+      return data.keys().hasOnly([
+          'schema_version', 'title', 'category_id', 'summary', 'slug', 'hero',
+          'blocks', 'faq', 'seo', 'status', 'source_article_id',
+          'publication_version', 'published_at', 'reviewed_at', 'reviewed_by'
+        ])
+        && data.schema_version == 1
+        && data.category_id in ['banking', 'labor', 'family', 'consumer', 'previdenciario']
+        && data.slug is string
+        && data.slug.matches('^[a-z0-9]+(-[a-z0-9]+)*$')
+        && data.slug.size() <= 120
+        && data.blocks is list
+        && data.blocks.size() == 3
+        && data.faq is list
+        && data.faq.size() <= 20
+        && data.status == 'published'
+        && isEditorialString(data.source_article_id, 1, 128)
+        && data.publication_version is int
+        && data.publication_version >= 1
+        && data.published_at is timestamp
+        && data.reviewed_at is timestamp
+        && isEditorialString(data.reviewed_by, 1, 128);
+    }
+
+    function isValidEditorialTransition(fromStatus, toStatus) {
+      return (fromStatus == 'draft'
+          && toStatus in ['draft', 'review', 'archived'])
+        || (fromStatus == 'review'
+          && toStatus in ['review', 'draft', 'scheduled', 'archived'])
+        || (fromStatus == 'scheduled'
+          && toStatus in ['scheduled', 'published', 'review', 'archived'])
+        || (fromStatus == 'published'
+          && toStatus in ['published', 'archived'])
+        || (fromStatus == 'archived'
+          && toStatus in ['archived', 'draft']);
+    }
+
     function isValidArticleFields(data, oldUrl, oldImageUrl) {
       let title = data.get('title', '');
       let description = data.get('description', '');
@@ -126,7 +296,48 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 5. COLEÇÃO 'users' (PERFIS / PRIVILÉGIOS ADMINISTRATIVOS)
+    // 5. COLEÇÃO 'editorial_articles' (RASCUNHOS E REVISÕES)
+    // =========================================================================
+    // Conteúdo estruturado é sempre administrativo. O status, inclusive
+    // `published`, nunca concede leitura pública nesta coleção.
+    match /editorial_articles/{articleId} {
+      allow read: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidEditorialDraft(request.resource.data);
+
+      allow update: if isAdmin()
+        && isValidEditorialDraft(request.resource.data)
+        && isValidEditorialTransition(resource.data.status, request.resource.data.status);
+
+      allow delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // 6. COLEÇÃO 'editorial_publications' (SNAPSHOT PÚBLICO APROVADO)
+    // =========================================================================
+    // O próprio slug é o ID do documento. Assim, duas publicações ativas com
+    // o mesmo slug não podem coexistir por caminhos diferentes. Uma nova versão
+    // substitui o snapshot pelo mesmo ID somente quando o número aumenta.
+    match /editorial_publications/{publicationSlug} {
+      allow read: if isAdmin()
+        || resource.data.status == 'published';
+
+      allow create: if isAdmin()
+        && request.resource.id == request.resource.data.slug
+        && isValidEditorialPublication(request.resource.data);
+
+      allow update: if isAdmin()
+        && request.resource.id == publicationSlug
+        && request.resource.data.slug == publicationSlug
+        && isValidEditorialPublication(request.resource.data)
+        && request.resource.data.publication_version > resource.data.publication_version;
+
+      allow delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // 7. COLEÇÃO 'users' (PERFIS / PRIVILÉGIOS ADMINISTRATIVOS)
     // =========================================================================
     // - Leitura: somente o próprio perfil autenticado (necessário para que o
     //   cliente confirme sua autorização). Perfis alheios não são legíveis por

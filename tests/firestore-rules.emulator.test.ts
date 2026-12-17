@@ -4,9 +4,10 @@
  * Execução (com o emulador):
  *   npm run test:rules
  *
- * Projeto exclusivamente fictício: demo-lodi-advocacia
+ * Projeto exclusivamente fictício e exclusivo dos testes:
+ * demo-lodi-advocacia-tests
  * Nenhuma conexão com o projeto real é realizada: initializeTestEnvironment aponta
- * explicitamente para 127.0.0.1:8085 e o ID do projeto inicia com "demo-".
+ * explicitamente para 127.0.0.1:18085 e o ID do projeto inicia com "demo-".
  */
 
 import { after, before, beforeEach, describe, it } from 'node:test';
@@ -27,14 +28,32 @@ import {
   doc,
   getDoc,
   getDocs,
+  orderBy,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
 
-const PROJECT_ID = 'demo-lodi-advocacia';
+const PROJECT_ID = process.env.FIRESTORE_RULES_TEST_PROJECT_ID ?? 'demo-lodi-advocacia-tests';
 const FIRESTORE_HOST = '127.0.0.1';
-const FIRESTORE_PORT = 8085;
+const FIRESTORE_PORT = Number(process.env.FIRESTORE_RULES_TEST_PORT ?? '18085');
+const MANUAL_PROJECT_ID = 'demo-lodi-advocacia';
+const MANUAL_FIRESTORE_PORT = 8085;
+
+const assertTestIsolation = (): void => {
+  const guardedProjectId: string = PROJECT_ID;
+  const guardedHost: string = FIRESTORE_HOST;
+  const guardedPort: number = FIRESTORE_PORT;
+  if (guardedProjectId !== 'demo-lodi-advocacia-tests' || guardedHost !== '127.0.0.1' || guardedPort !== 18085) {
+    throw new Error('Execução interrompida: os testes de regras só podem usar demo-lodi-advocacia-tests em 127.0.0.1:18085.');
+  }
+  const forbiddenProjectIds: string[] = [MANUAL_PROJECT_ID];
+  const forbiddenPorts: number[] = [MANUAL_FIRESTORE_PORT];
+  if (forbiddenProjectIds.includes(guardedProjectId) || forbiddenPorts.includes(guardedPort)) {
+    throw new Error('Execução interrompida: clearFirestore não pode atingir o ambiente manual.');
+  }
+}
 
 const ADMIN_UID = 'admin-uid-0001';
 const USER_UID = 'user-uid-0002';
@@ -51,6 +70,58 @@ const VALID_ARTICLE = {
   image_url: 'https://exemplo.test/imagem.jpg',
 };
 
+const VALID_EDITORIAL_IMAGE = {
+  kind: 'local',
+  src: '/images/legal/topics/bancario/bloqueio-valores.webp',
+  alt: 'Imagem sintética para teste de conteúdo bancário',
+  format: 'webp',
+  width: 1200,
+  height: 800,
+  watermarked: true,
+};
+
+const VALID_EDITORIAL_CONTENT = {
+  schema_version: 1,
+  title: 'Análise de bloqueios em contas bancárias',
+  category_id: 'banking',
+  summary: 'Informações gerais para organizar documentos e compreender uma situação bancária.',
+  slug: 'analise-bloqueios-contas-bancarias',
+  hero: { ...VALID_EDITORIAL_IMAGE, mode: 'category-banner' },
+  blocks: [
+    { subtitle: 'Compreensão inicial', text: 'A análise começa pela compreensão dos fatos e dos documentos disponíveis no caso concreto.', image: VALID_EDITORIAL_IMAGE },
+    { subtitle: 'Documentos relevantes', text: 'Extratos, notificações e comprovantes podem contribuir para reconstruir a origem da movimentação.', image: VALID_EDITORIAL_IMAGE },
+    { subtitle: 'Avaliação individual', text: 'A utilidade de cada documento depende do contexto e não permite prometer resultado antecipado.', image: VALID_EDITORIAL_IMAGE },
+  ],
+  faq: [{ question: 'Quais documentos podem ajudar?', answer: 'A resposta depende do caso e pode envolver extratos, comunicações e comprovantes.' }],
+  seo: {
+    title: 'Análise de bloqueios em contas bancárias | Lodi Advocacia',
+    description: 'Informações gerais sobre documentos e análise individual de bloqueios em contas bancárias.',
+    canonical_path: '/artigos/analise-bloqueios-contas-bancarias',
+  },
+};
+
+const validEditorialDraft = (status: string = 'draft', revision = 1) => ({
+  ...VALID_EDITORIAL_CONTENT,
+  faq: [1, 2, 3, 4].map((index) => ({
+    question: `Pergunta sintética ${index}`,
+    answer: 'Resposta editorial sintética para validar o item de perguntas frequentes.',
+  })),
+  status,
+  revision,
+  created_at: Timestamp.fromDate(new Date('2025-01-10T10:00:00Z')),
+  updated_at: Timestamp.fromDate(new Date('2025-01-10T10:00:00Z')),
+});
+
+const validEditorialPublication = (version = 1) => ({
+  ...VALID_EDITORIAL_CONTENT,
+  status: 'published',
+  source_article_id: 'synthetic-source-001',
+  publication_version: version,
+  published_at: Timestamp.fromDate(new Date('2025-01-10T10:00:00Z')),
+  reviewed_at: Timestamp.fromDate(new Date('2025-01-10T10:00:00Z')),
+  reviewed_by: ADMIN_UID,
+});
+
 let testEnv: RulesTestEnvironment;
 
 const adminDb = () => testEnv.authenticatedContext(ADMIN_UID, { email: 'admin@demo.test' }).firestore();
@@ -59,6 +130,7 @@ const ghostDb = () => testEnv.authenticatedContext(GHOST_UID, { email: 'fantasma
 const anonDb = () => testEnv.unauthenticatedContext().firestore();
 
 before(async () => {
+  assertTestIsolation();
   const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
@@ -71,6 +143,7 @@ after(async () => {
 });
 
 beforeEach(async () => {
+  assertTestIsolation();
   await testEnv.clearFirestore();
 
   await testEnv.withSecurityRulesDisabled(async (context) => {
@@ -307,5 +380,123 @@ describe('S2-B-FIX — Regras reais do Firestore no Emulator Suite', () => {
 
     // Leitura pública permanece disponível mesmo após a revogação
     await assertSucceeds(getDoc(doc(anonDb(), 'articles', 'artigo-publico')));
+  });
+});
+
+describe('S6-D-B — Regras das coleções editoriais no Emulator Suite', () => {
+  it('mantém rascunhos e revisões invisíveis para visitantes e usuários comuns', async () => {
+    await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', 'draft-sintetico'), validEditorialDraft()));
+
+    await assertFails(getDoc(doc(anonDb(), 'editorial_articles', 'draft-sintetico')));
+    await assertFails(getDoc(doc(userDb(), 'editorial_articles', 'draft-sintetico')));
+    const read = await assertSucceeds(getDoc(doc(adminDb(), 'editorial_articles', 'draft-sintetico')));
+    assert.equal(read.data()?.status, 'draft');
+  });
+
+  it('permite apenas administradores autorizados nas escritas editoriais', async () => {
+    const draft = doc(adminDb(), 'editorial_articles', 'admin-only-draft');
+    await assertFails(setDoc(doc(anonDb(), 'editorial_articles', 'anonymous-draft'), validEditorialDraft()));
+    await assertFails(setDoc(doc(userDb(), 'editorial_articles', 'user-draft'), validEditorialDraft()));
+    await assertSucceeds(setDoc(draft, validEditorialDraft()));
+  });
+
+  it('permite exclusão somente do rascunho autorizado e não afeta publicações', async () => {
+    const draft = doc(adminDb(), 'editorial_articles', 'rascunho-para-exclusao');
+    await assertSucceeds(setDoc(draft, validEditorialDraft()));
+    await assertFails(deleteDoc(doc(userDb(), 'editorial_articles', 'rascunho-para-exclusao')));
+    await assertSucceeds(deleteDoc(draft));
+
+    const publication = doc(adminDb(), 'editorial_publications', 'publicacao-preservada');
+    await assertSucceeds(setDoc(publication, { ...validEditorialPublication(1), slug: 'publicacao-preservada' }));
+    await assertFails(deleteDoc(doc(userDb(), 'editorial_publications', 'publicacao-preservada')));
+    await assertSucceeds(getDoc(publication));
+  });
+
+  it('executa o ciclo completo de rascunho com três blocos e quatro FAQs', async () => {
+    const draft = doc(adminDb(), 'editorial_articles', 'ciclo-completo-editorial');
+    const initial = validEditorialDraft('draft', 1);
+
+    await assertSucceeds(setDoc(draft, initial));
+    const reopened = await assertSucceeds(getDoc(draft));
+    assert.equal(reopened.data()?.blocks.length, 3);
+    assert.equal(reopened.data()?.faq.length, 4);
+
+    await assertSucceeds(updateDoc(draft, {
+      ...validEditorialDraft('draft', 2),
+      title: 'Rascunho editorial reaberto e atualizado',
+      updated_at: Timestamp.now(),
+    }));
+    const edited = await assertSucceeds(getDoc(draft));
+    assert.equal(edited.data()?.title, 'Rascunho editorial reaberto e atualizado');
+    assert.equal(edited.data()?.revision, 2);
+
+    const listed = await assertSucceeds(getDocs(query(
+      collection(adminDb(), 'editorial_articles'),
+      orderBy('updated_at', 'desc'),
+    )));
+    assert.equal(listed.docs.some((item) => item.id === 'ciclo-completo-editorial'), true);
+  });
+
+  it('valida três blocos, estados e timestamps do modelo editorial', async () => {
+    const invalidBlocks = validEditorialDraft();
+    invalidBlocks.blocks = [invalidBlocks.blocks[0]] as typeof invalidBlocks.blocks;
+    await assertFails(setDoc(doc(adminDb(), 'editorial_articles', 'invalid-blocks'), invalidBlocks));
+
+    const invalidStatus = validEditorialDraft('unknown');
+    await assertFails(setDoc(doc(adminDb(), 'editorial_articles', 'invalid-status'), invalidStatus));
+
+    const valid = doc(adminDb(), 'editorial_articles', 'state-machine');
+    await assertSucceeds(setDoc(valid, validEditorialDraft('draft')));
+    await assertSucceeds(updateDoc(valid, { ...validEditorialDraft('review', 2) }));
+    await assertFails(updateDoc(valid, { ...validEditorialDraft('published', 3) }));
+    await assertSucceeds(updateDoc(valid, { ...validEditorialDraft('scheduled', 3) }));
+    await assertSucceeds(updateDoc(valid, { ...validEditorialDraft('published', 4) }));
+
+    const tooManyFaqs = validEditorialDraft();
+    tooManyFaqs.faq = Array.from({ length: 21 }, (_, index) => ({
+      question: `Pergunta ${index + 1}`,
+      answer: 'Resposta sintética suficientemente longa para o limite do modelo.',
+    }));
+    await assertFails(setDoc(doc(adminDb(), 'editorial_articles', 'faq-acima-do-limite'), tooManyFaqs));
+
+    const invalidNestedBlock = validEditorialDraft();
+    invalidNestedBlock.blocks[0] = {
+      ...invalidNestedBlock.blocks[0],
+      image: { ...invalidNestedBlock.blocks[0].image, alt: '' },
+    };
+    await assertFails(setDoc(doc(adminDb(), 'editorial_articles', 'bloco-invalido'), invalidNestedBlock));
+  });
+
+  it('mantém publicações independentes e limita leitura pública a snapshots aprovados', async () => {
+    const publication = doc(adminDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug);
+    await assertSucceeds(setDoc(publication, validEditorialPublication(1)));
+    await assertSucceeds(getDoc(doc(anonDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug)));
+    await assertSucceeds(getDoc(doc(userDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug)));
+
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(
+        doc(context.firestore(), 'editorial_publications', 'snapshot-nao-publicado'),
+        { ...validEditorialPublication(1), slug: 'snapshot-nao-publicado', status: 'draft' },
+      );
+    });
+    await assertFails(getDoc(doc(anonDb(), 'editorial_publications', 'snapshot-nao-publicado')));
+
+    // O slug é a chave do documento: não há segunda publicação para o mesmo
+    // slug em outro caminho, e a versão precisa avançar monotonicamente.
+    await assertFails(setDoc(
+      doc(adminDb(), 'editorial_publications', 'outro-id'),
+      validEditorialPublication(2),
+    ));
+    await assertFails(updateDoc(publication, { ...validEditorialPublication(1) }));
+    await assertSucceeds(updateDoc(publication, { ...validEditorialPublication(2) }));
+  });
+
+  it('rejeita publicação não aprovada e preserva a coleção articles legada', async () => {
+    await assertFails(setDoc(
+      doc(adminDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug),
+      { ...validEditorialPublication(1), status: 'draft' },
+    ));
+    await assertSucceeds(getDoc(doc(anonDb(), 'articles', 'artigo-publico')));
+    await assertSucceeds(updateDoc(doc(adminDb(), 'articles', 'artigo-publico'), { title: 'Título legado revisado' }));
   });
 });

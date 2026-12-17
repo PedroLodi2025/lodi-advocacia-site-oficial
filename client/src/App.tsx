@@ -7,6 +7,7 @@ import ProtectedRoute from "@/components/ProtectedRoute";
 import Index from "./pages/Index";
 import Auth from "./pages/Auth";
 import AdminPanel from "./pages/AdminPanel";
+import EditorialPreviewPage from "./pages/EditorialPreviewPage";
 import Privacy from "./pages/Privacy";
 import LaborPage from "./pages/LaborPage";
 import LegalPageLayout from "@/components/legal/LegalPageLayout";
@@ -30,6 +31,9 @@ const App = () => (
       <Switch>
         <Route path="/" component={Index} />
         <Route path="/auth" component={Auth} />
+        <Route path="/admin/editorial/preview/:id">
+          {() => <ProtectedRoute component={EditorialPreviewPage} />}
+        </Route>
         <Route path="/admin">
           {() => <ProtectedRoute component={AdminPanel} />}
         </Route>
