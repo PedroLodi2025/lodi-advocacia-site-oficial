@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Check, CheckCircle2, ChevronLeft, ChevronRight, Eye, FilePlus2, Pencil, Save, SlidersHorizontal, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type TextareaHTMLAttributes } from 'react';
+import { AlertCircle, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Eye, FilePlus2, Pencil, Save, SlidersHorizontal, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -29,6 +29,7 @@ import {
   getEditorialCategoryImageIssues,
   getEditorialStepIssues,
   formatEditorialIssue,
+  hydrateCatalogImageAlts,
   hydrateEditorialDraft,
   slugifyEditorialTitle,
   type EditorialEditorStep,
@@ -49,6 +50,9 @@ import {
 } from '@/lib/editorialMedia';
 import type { EditorialArticleDraft, EditorialAssetReference, EditorialBlock, EditorialFaqItem, LegalAreaId } from '@/lib/editorialTypes';
 import './editorial-editor.css';
+import { EditorialAiActionFeedback, EditorialAiAvailability, EditorialConfirmationModal, useEditorialAssistant } from './EditorialAiAvailability';
+import { EDITORIAL_AI_THEME_REQUIRED, isEditorialAiTheme, type EditorialField } from '@/lib/editorialAiTypes';
+import { undoEditorialGeneration } from '@/lib/editorialAiDraft';
 
 const STEP_LABELS = [
   'Identificação',
@@ -58,6 +62,24 @@ const STEP_LABELS = [
 ] as const;
 
 const inputClassName = 'border-border bg-background text-foreground';
+const useAssistant: typeof useEditorialAssistant = import.meta.env.DEV ? useEditorialAssistant : () => ({
+  status: 'unavailable', busy: false, notice: undefined, target: undefined, review: undefined, run: async () => {}, cancel: () => {},
+});
+
+const AutoResizeTextarea = ({ value, className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) => {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    element.style.height = 'auto';
+    element.style.height = `${element.scrollHeight}px`;
+  }, [value]);
+  return <Textarea ref={ref} value={value} {...props} className={`${className ?? ''} resize-none overflow-hidden`} />;
+};
+
+const faqMarks = (faq: EditorialFaqItem[]) => Object.fromEntries(faq.flatMap((item, index) => [
+  [`faq-${index}-question`, item.question], [`faq-${index}-answer`, item.answer],
+]));
 
 const withoutId = (draft: EditorialDraftRecord | EditorialArticleDraft): EditorialDraftInput => {
   const { id: _id, ...payload } = draft as EditorialDraftRecord;
@@ -161,6 +183,23 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
   const [drafts, setDrafts] = useState<EditorialDraftRecord[]>([]);
   const [activeDraftId, setActiveDraftId] = useState<string | undefined>();
   const [step, setStep] = useState<EditorialEditorStep>(1);
+  const [assisted, setAssisted] = useState(false);
+  const [theme, setTheme] = useState('');
+  const [themeInvalid, setThemeInvalid] = useState(false);
+  const themeInput = useRef<HTMLInputElement>(null);
+  const [guidance, setGuidance] = useState('');
+  const [reference, setReference] = useState('');
+  const [suggestedCategory, setSuggestedCategory] = useState<LegalAreaId>();
+  const [pendingAssistantConfirmation, setPendingAssistantConfirmation] = useState<'article' | 'category'>();
+  const [generatedFields, setGeneratedFields] = useState<Record<string, string>>({});
+  const [imageSuggestions, setImageSuggestions] = useState<string[]>([]);
+  const [generationUndo, setGenerationUndo] = useState<{
+    before: EditorialArticleDraft; generated: EditorialArticleDraft;
+    marks: Record<string, string>; images: string[];
+  }>();
+  const [generationNotice, setGenerationNotice] = useState('');
+  const assistantEnabled = import.meta.env.DEV && EDITORIAL_DRAFTS_MODE === 'emulator' && Boolean(user?.isAdmin);
+  const assistant = useAssistant(draft, activeDraftId, step, assistantEnabled);
   const [highestStep, setHighestStep] = useState<EditorialEditorStep>(1);
   const [errors, setErrors] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -246,6 +285,8 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
         const loaded = await getEditorialDraft(initialDraftId, store);
         if (!mounted || !loaded) return;
         const hydrated = await restoreLocalAltSuggestions(hydrateEditorialDraft(loaded));
+        if (!mounted) return;
+        clearGeneration();
         setDraft(hydrated);
         await loadLocalPreviews(hydrated);
         setActiveDraftId(initialDraftId);
@@ -315,7 +356,20 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
   };
 
   const handleCategoryChange = (categoryId: LegalAreaId) => {
-    updateDraft(changeEditorialCategory({ ...draft, category_id: categoryId }, categoryId));
+    updateDraft(hydrateCatalogImageAlts(changeEditorialCategory({ ...draft, category_id: categoryId }, categoryId)));
+    setSuggestedCategory(undefined);
+  };
+
+  const requestCategorySuggestion = () => {
+    if (assistantTheme.length < 5) return;
+    void assistant.run({
+      input: { operation: 'category', area: draft.category_id, theme: assistantTheme },
+      target: 'category',
+      replaces: false,
+      apply: result => {
+        if ('category_id' in result && result.category_id !== draft.category_id) setSuggestedCategory(result.category_id);
+      },
+    });
   };
 
   const setLocalPreview = (key: string, src: string) => {
@@ -373,9 +427,19 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
     setCropFocus({ ...cropFocus });
     clearLocalPreview(key);
     updateDraft((current) => {
-      if (key === 'hero') return { ...current, hero: { ...asset, mode: 'editorial-image' } };
+      if (key === 'hero') {
+        const alt = current.hero.src === asset.src && current.hero.alt.trim().length >= 5 && current.hero.alt.length <= 300
+          ? current.hero.alt : asset.alt;
+        return { ...current, hero: { ...asset, alt, mode: 'editorial-image' } };
+      }
       const index = Number(key.replace('block-', ''));
-      const blocks = current.blocks.map((block, blockIndex) => blockIndex === index ? { ...block, image: asset } : block) as [EditorialBlock, EditorialBlock, EditorialBlock];
+      const blocks = current.blocks.map((block, blockIndex) => blockIndex === index ? {
+        ...block,
+        image: {
+          ...asset,
+          alt: block.image.src === asset.src && block.image.alt.trim().length >= 5 && block.image.alt.length <= 300 ? block.image.alt : asset.alt,
+        },
+      } : block) as [EditorialBlock, EditorialBlock, EditorialBlock];
       return { ...current, blocks };
     });
   };
@@ -397,9 +461,19 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
     const preview = await resolveEditorialAssetPreview(asset);
     if (preview) setLocalPreview(key, preview.src);
     updateDraft((current) => {
-      if (key === 'hero') return { ...current, hero: { ...asset, mode: 'editorial-image' } };
+      if (key === 'hero') {
+        const alt = current.hero.src === asset.src && current.hero.alt.trim().length >= 5 && current.hero.alt.length <= 300
+          ? current.hero.alt : asset.alt;
+        return { ...current, hero: { ...asset, alt, mode: 'editorial-image' } };
+      }
       const index = Number(key.replace('block-', ''));
-      const blocks = current.blocks.map((block, blockIndex) => blockIndex === index ? { ...block, image: asset } : block) as [EditorialBlock, EditorialBlock, EditorialBlock];
+      const blocks = current.blocks.map((block, blockIndex) => blockIndex === index ? {
+        ...block,
+        image: {
+          ...asset,
+          alt: block.image.src === asset.src && block.image.alt.trim().length >= 5 && block.image.alt.length <= 300 ? block.image.alt : asset.alt,
+        },
+      } : block) as [EditorialBlock, EditorialBlock, EditorialBlock];
       return { ...current, blocks };
     });
   };
@@ -471,6 +545,13 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
   };
 
   const resetEditor = () => {
+    assistant.cancel();
+    clearGeneration();
+    setTheme('');
+    setThemeInvalid(false);
+    setGuidance('');
+    setReference('');
+    setSuggestedCategory(undefined);
     setDraft(createInitialEditorialDraft());
     setActiveDraftId(undefined);
     replaceLocalPreviews({});
@@ -484,11 +565,18 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
 
   const handleLoad = async (id: string) => {
     if (isDirty && id !== activeDraftId && !window.confirm('Há alterações não salvas. Deseja descartá-las e abrir este artigo?')) return;
+    assistant.cancel();
+    setTheme('');
+    setThemeInvalid(false);
+    setGuidance('');
+    setReference('');
+    setSuggestedCategory(undefined);
     setIsLoading(true);
     try {
       const loaded = await getEditorialDraft(id);
       if (!loaded) throw new Error('Rascunho não encontrado.');
       const hydrated = await restoreLocalAltSuggestions(hydrateEditorialDraft(loaded));
+      clearGeneration();
       sourceFilesRef.current = {};
       setCropFocus({});
       setDraft(hydrated);
@@ -598,8 +686,132 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
     handlePublishRequest(item);
   };
 
+  const assistantTheme = theme.trim() || draft.title.trim();
+  const clearGeneration = () => {
+    setGeneratedFields({});
+    setImageSuggestions([]);
+    setGenerationUndo(undefined);
+    setGenerationNotice('');
+  };
+  const rememberGeneration = (next: EditorialArticleDraft, marks: Record<string, string>, images = imageSuggestions) => {
+    setGenerationUndo({ before: draft, generated: next, marks: generatedFields, images: imageSuggestions });
+    setGeneratedFields({ ...generatedFields, ...marks });
+    setImageSuggestions(images);
+    setGenerationNotice('');
+    setErrors([]);
+    updateDraft(next);
+  };
+  const generatedMark = (key: string, value: string) => assistantEnabled && value && generatedFields[key] === value
+    ? <p className="text-xs text-muted-foreground">Gerado pelo assistente</p> : null;
+
+  const fieldActions = (target: string, field: EditorialField, current: string, apply: (text: string) => EditorialArticleDraft, context = '') => {
+    if (!assistantEnabled) return null;
+    const tasks = [
+      ['suggest', { title: 'Sugerir título', summary: 'Gerar resumo', subtitle: 'Gerar subtítulo', text: 'Gerar conteúdo do bloco', question: 'Reformular pergunta', answer: 'Reformular resposta' }[field]],
+      ['improve', 'Melhorar redação'],
+      ['proofread', 'Revisar ortografia e gramática'],
+    ] as const;
+    const availableTasks = tasks.filter(([operation]) => operation === 'suggest' || current.trim().length >= 3);
+    const tooltip = [
+      availableTasks.some(([operation]) => operation === 'suggest') ? (current.trim() ? 'Gere novamente' : 'Gere') : '',
+      availableTasks.some(([operation]) => operation === 'improve') ? 'melhore a redação' : '',
+      availableTasks.some(([operation]) => operation === 'proofread') ? 'revise a ortografia' : '',
+    ].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' ou $1') + ' deste campo.';
+    return <>
+      {generatedMark(target, current)}
+      <details className="editorial-assistant-menu">
+        <summary title={tooltip} aria-label="Editar com assistente" aria-describedby={`assistant-tooltip-${target}`} className="inline-flex cursor-pointer list-none items-center rounded-md border border-border px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <Sparkles className="mr-1.5 h-3.5 w-3.5 text-primary" aria-hidden="true" /> Editar com assistente
+          <ChevronDown className="ml-1 h-3.5 w-3.5" aria-hidden="true" />
+        </summary>
+        <span id={`assistant-tooltip-${target}`} className="sr-only">{tooltip}</span>
+        <div className="mt-2 space-y-2 rounded-md border border-border bg-secondary/10 p-2">
+          <div className="flex flex-wrap gap-1">
+            {availableTasks.map(([operation, label]) => (
+              <Button key={operation} type="button" variant="ghost" size="sm"
+                disabled={assistant.busy || assistant.status !== 'available' || (field !== 'title' && assistantTheme.length < 5)}
+                onClick={() => void assistant.run({
+                  input: { operation, field, area: draft.category_id,
+                    theme: assistantTheme || 'Título para artigo da área selecionada', context, current: operation === 'suggest' && field !== 'answer' && field !== 'question' ? '' : current },
+                  target, replaces: Boolean(current.trim()),
+                  apply: result => { if ('text' in result) rememberGeneration(apply(result.text), { [target]: result.text }); },
+                })}>{label}</Button>
+            ))}
+          </div>
+          <EditorialAiActionFeedback assistant={assistant} target={target} />
+        </div>
+      </details>
+    </>;
+  };
+
+  const applyAssistedTitle = (title: string) => {
+    const slug = draft.slug && (activeDraftId || draft.slug !== slugifyEditorialTitle(draft.title)) ? draft.slug : slugifyEditorialTitle(title);
+    const seoTitle = draft.seo.title;
+    return { title, slug, seo: { ...draft.seo,
+      title: !seoTitle || seoTitle === `${draft.title} | Lodi Advocacia` ? `${title} | Lodi Advocacia` : seoTitle,
+      canonical_path: slug !== draft.slug && (!draft.seo.canonical_path || draft.seo.canonical_path === `/artigos/${draft.slug}`)
+        ? `/artigos/${slug}` : draft.seo.canonical_path,
+    } };
+  };
+  const assistedSummary = (summary: string) => ({
+    summary,
+    seo: { ...draft.seo, description: draft.seo.description || `Informações gerais sobre ${currentCategory.label.toLowerCase()} e análise individualizada do caso concreto.` },
+  });
+  const hasArticleText = Boolean(draft.title.trim() || draft.summary.trim() || draft.blocks.some(block => block.text.trim() || block.subtitle.trim())
+    || draft.faq.some(item => item.answer.trim() || item.question.trim()));
+  const validateArticleTheme = () => {
+    const valid = isEditorialAiTheme(theme);
+    setThemeInvalid(!valid);
+    if (!valid) themeInput.current?.focus();
+    return valid;
+  };
+  const runArticleGeneration = () => {
+    if (!validateArticleTheme()) return;
+    void assistant.run({
+      input: { operation: 'article', area: draft.category_id, theme: theme.trim(), guidance, reference },
+      target: 'article', replaces: hasArticleText,
+      apply: result => {
+        if (!('article' in result)) return;
+        const { title, summary, blocks, faq } = result.article;
+        const identity = applyAssistedTitle(title);
+        const marks = { title, summary, ...faqMarks(faq) };
+        blocks.forEach((block, index) => {
+          Object.assign(marks, { [`block-${index}-subtitle`]: block.subtitle, [`block-${index}-text`]: block.text });
+        });
+        rememberGeneration({
+          ...draft, ...identity, summary, faq,
+          seo: { ...identity.seo, description: assistedSummary(summary).seo.description },
+          blocks: draft.blocks.map((block, index) => ({ ...block, subtitle: blocks[index].subtitle, text: blocks[index].text })) as typeof draft.blocks,
+        }, marks, blocks.map(block => block.imageSuggestion));
+        setStep(1);
+        setGenerationNotice('Artigo preenchido. Revise os campos nas etapas do editor.');
+        window.requestAnimationFrame(() => document.getElementById('editor-title')?.focus());
+      },
+    });
+  };
+  const generateArticle = () => {
+    if (!validateArticleTheme()) return;
+    if (hasArticleText) setPendingAssistantConfirmation('article');
+    else runArticleGeneration();
+  };
+
   return (
     <>
+      <EditorialConfirmationModal
+        open={Boolean(pendingAssistantConfirmation)}
+        title={pendingAssistantConfirmation === 'category' ? 'Alterar área jurídica?' : 'Substituir conteúdo do artigo?'}
+        description={pendingAssistantConfirmation === 'category'
+          ? 'O banner, as referências e as imagens automáticas serão atualizados. Imagens próprias e escolhas manuais serão preservadas.'
+          : 'Os textos atuais serão substituídos pelo conteúdo gerado. Você poderá desfazer essa alteração.'}
+        confirmLabel={pendingAssistantConfirmation === 'category' ? 'Alterar área' : 'Substituir conteúdo'}
+        onCancel={() => setPendingAssistantConfirmation(undefined)}
+        onConfirm={() => {
+          const action = pendingAssistantConfirmation;
+          setPendingAssistantConfirmation(undefined);
+          if (action === 'category' && suggestedCategory) handleCategoryChange(suggestedCategory);
+          if (action === 'article') runArticleGeneration();
+        }}
+      />
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
       <Card>
         <CardHeader className="border-b border-border">
@@ -607,10 +819,10 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
             <div>
               <CardTitle className="flex items-center gap-2 text-lg">
                 <FilePlus2 className="h-5 w-5 text-primary" aria-hidden="true" />
-                Editor editorial manual
+                Editor de artigos
               </CardTitle>
               <p className="mt-1 text-sm font-medium text-primary">Lodi Editorial — Agente Editorial Jurídico</p>
-              <p className="mt-1 text-sm text-muted-foreground">Quatro etapas para preparar um rascunho estruturado, sem publicação nesta etapa.</p>
+              <p className="mt-1 text-sm text-muted-foreground">Prepare e revise o artigo em quatro etapas.</p>
             </div>
             <div className="flex flex-wrap justify-end gap-2">
               <Badge variant="outline" className="border-primary/40 text-primary">Rascunho local</Badge>
@@ -621,6 +833,21 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
           </div>
         </CardHeader>
         <CardContent className="space-y-6 pt-6">
+          {assistantEnabled && <EditorialAiAvailability assistant={assistant} />}
+          {assistantEnabled && generationUndo && (
+            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <p>Conteúdo gerado com assistência automatizada. Revise as informações jurídicas antes da aprovação.</p>
+              <Button type="button" variant="outline" size="sm" onClick={() => {
+                assistant.cancel();
+                updateDraft(undoEditorialGeneration(draft, generationUndo.before, generationUndo.generated));
+                setGeneratedFields(generationUndo.marks);
+                setImageSuggestions(generationUndo.images);
+                setGenerationUndo(undefined);
+                setGenerationNotice('Geração desfeita nos campos que não foram alterados manualmente.');
+              }}>Desfazer última geração</Button>
+            </div>
+          )}
+          {assistantEnabled && generationNotice && <p role="status" className="text-sm text-muted-foreground">{generationNotice}</p>}
           <nav aria-label="Etapas do editor" className="grid grid-cols-2 gap-2 md:grid-cols-4">
             {STEP_LABELS.map((label, index) => {
               const itemStep = (index + 1) as EditorialEditorStep;
@@ -653,6 +880,7 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                 <div className="space-y-2 md:col-span-2">
                   <Label htmlFor="editor-title">Título <span className="text-destructive">*</span></Label>
                   <Input id="editor-title" value={draft.title} onChange={(event) => handleTitleChange(event.target.value)} className={inputClassName} required />
+                  {fieldActions('title', 'title', draft.title, title => ({ ...draft, ...applyAssistedTitle(title) }))}
                   {heroTitleLayout.needsShortTitle ? (
                     <p role="status" className="rounded-md border border-primary/30 bg-primary/5 p-2 text-xs leading-relaxed text-muted-foreground">
                       Este título pode exigir redução tipográfica para caber na região central do banner. Considere um título curto específico para o banner; o título editorial completo, o slug e os metadados serão preservados.
@@ -664,7 +892,44 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                   <select id="editor-category" value={draft.category_id} onChange={(event) => handleCategoryChange(event.target.value as LegalAreaId)} className={`w-full rounded-md border px-3 py-2 text-sm ${inputClassName}`}>
                     {editorialCategoryOptions.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}
                   </select>
+                  {assistantEnabled && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={assistant.busy || assistant.status !== 'available' || assistantTheme.length < 5} onClick={requestCategorySuggestion}>
+                    <Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" /> Sugerir área
+                  </Button>}
+                  {assistantEnabled && <EditorialAiActionFeedback assistant={assistant} target="category" />}
+                  {suggestedCategory && <div className="mt-2 space-y-2 rounded-md border border-primary/30 bg-primary/5 p-2 text-xs text-muted-foreground" role="status">
+                    <p>O assistente sugere <strong className="text-foreground">{editorialCategoryOptions.find(category => category.id === suggestedCategory)?.label}</strong> para este tema.</p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" size="sm" onClick={() => setPendingAssistantConfirmation('category')}>Confirmar área</Button>
+                      <Button type="button" variant="ghost" size="sm" onClick={() => setSuggestedCategory(undefined)}>Manter atual</Button>
+                    </div>
+                  </div>}
                 </div>
+                {assistantEnabled && <div className="space-y-3 rounded-md border border-border p-3 md:col-span-2">
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Modo de criação">
+                    <Button type="button" size="sm" variant={assisted ? 'outline' : 'default'} aria-pressed={!assisted} onClick={() => { assistant.cancel(); setAssisted(false); }}>Criar manualmente</Button>
+                    <Button type="button" size="sm" variant={assisted ? 'default' : 'outline'} aria-pressed={assisted} onClick={() => setAssisted(true)}>Criar com assistente</Button>
+                  </div>
+                  {assisted && <>
+                    <p className="text-sm text-muted-foreground">A área selecionada será usada para orientar o assistente e definir o catálogo jurídico.</p>
+                    <Label htmlFor="assistant-theme">Tema ou título pretendido *</Label>
+                    <Input id="assistant-theme" ref={themeInput} required maxLength={180} value={theme}
+                      aria-invalid={themeInvalid} aria-describedby={themeInvalid ? 'assistant-theme-error' : undefined}
+                      className={themeInvalid ? 'border-destructive focus-visible:ring-destructive' : undefined}
+                      onChange={event => {
+                        assistant.cancel();
+                        setTheme(event.target.value);
+                        setThemeInvalid(false);
+                      }} />
+                    {themeInvalid && <p id="assistant-theme-error" role="alert" className="text-sm text-destructive">{EDITORIAL_AI_THEME_REQUIRED}</p>}
+                    <Label htmlFor="assistant-guidance">Orientações complementares (opcional)</Label>
+                    <AutoResizeTextarea id="assistant-guidance" maxLength={400} value={guidance} onChange={event => { assistant.cancel(); setGuidance(event.target.value); }} />
+                    <Label htmlFor="assistant-reference">Material de referência em texto simples (opcional)</Label>
+                    <AutoResizeTextarea id="assistant-reference" maxLength={1500} value={reference} onChange={event => { assistant.cancel(); setReference(event.target.value); }} />
+                    <Button type="button" disabled={assistant.busy || assistant.status !== 'available'}
+                      onClick={generateArticle}>Gerar artigo completo</Button>
+                    <EditorialAiActionFeedback assistant={assistant} target="article" />
+                  </>}
+                </div>}
                 <div className="space-y-2">
                   <Label htmlFor="editor-slug">Slug sugerido</Label>
                   <Input id="editor-slug" value={draft.slug} onChange={(event) => updateDraft({ ...draft, slug: event.target.value, seo: { ...draft.seo, canonical_path: `/artigos/${event.target.value}` } })} className={inputClassName} />
@@ -672,7 +937,8 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                 </div>
                 <div className="space-y-2 md:col-span-2">
                   <Label htmlFor="editor-summary">Resumo editorial <span className="text-destructive">*</span></Label>
-                  <Textarea id="editor-summary" value={draft.summary} onChange={(event) => handleSummaryChange(event.target.value)} rows={4} className={inputClassName} required />
+                  <AutoResizeTextarea id="editor-summary" value={draft.summary} onChange={(event) => handleSummaryChange(event.target.value)} rows={4} className={inputClassName} required />
+                  {fieldActions('summary', 'summary', draft.summary, summary => ({ ...draft, ...assistedSummary(summary) }))}
                 </div>
               </div>
               <div className="grid gap-5 md:grid-cols-2">
@@ -757,13 +1023,20 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                         <div className="space-y-2">
                           <Label htmlFor={`editor-block-${index}-subtitle`}>Subtítulo <span className="text-destructive">*</span></Label>
                           <Input id={`editor-block-${index}-subtitle`} value={block.subtitle} onChange={(event) => updateBlock(index, { subtitle: event.target.value })} className={inputClassName} />
+                          {fieldActions(`block-${index}-subtitle`, 'subtitle', block.subtitle, subtitle => ({
+                            ...draft, blocks: draft.blocks.map((item, position) => position === index ? { ...item, subtitle } : item) as typeof draft.blocks,
+                          }))}
                         </div>
                         <div className="space-y-2">
                           <Label htmlFor={`editor-block-${index}-text`}>Conteúdo <span className="text-destructive">*</span></Label>
-                          <Textarea id={`editor-block-${index}-text`} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} rows={7} className={inputClassName} />
+                        <AutoResizeTextarea id={`editor-block-${index}-text`} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} rows={7} className={inputClassName} />
+                          {fieldActions(`block-${index}-text`, 'text', block.text, text => ({
+                            ...draft, blocks: draft.blocks.map((item, position) => position === index ? { ...item, text } : item) as typeof draft.blocks,
+                          }), block.subtitle)}
                         </div>
                         <div className="space-y-2">
                           <Label htmlFor={`editor-block-${index}-image`}>Imagem editorial</Label>
+                          {assistantEnabled && imageSuggestions[index] && <p className="text-xs text-muted-foreground">Sugestão de imagem — {imageSuggestions[index]}</p>}
                           <select id={`editor-block-${index}-image`} value={block.image.src} onChange={(event) => {
                             const selected = currentCategory.editorialImages.find((image) => image.src === event.target.value);
                             if (selected) selectCatalogImage(`block-${index}`, selected);
@@ -812,7 +1085,16 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                 <Button type="button" variant="outline" size="sm" onClick={() => updateDraft({ ...draft, faq: [...draft.faq, { question: '', answer: '' }] })}>
                   Adicionar pergunta
                 </Button>
+                {assistantEnabled && <Button type="button" variant="outline" size="sm"
+                  disabled={assistant.busy || assistant.status !== 'available' || assistantTheme.length < 5}
+                  onClick={() => void assistant.run({
+                    input: { operation: 'faqs', area: draft.category_id, theme: assistantTheme },
+                    target: 'faqs',
+                    replaces: draft.faq.some(item => Boolean(item.question.trim() || item.answer.trim())),
+                    apply: result => { if ('faq' in result) rememberGeneration({ ...draft, faq: result.faq }, faqMarks(result.faq)); },
+                  })}>Gerar perguntas frequentes</Button>}
               </div>
+              {assistantEnabled && <EditorialAiActionFeedback assistant={assistant} target="faqs" />}
               <div className="space-y-4">
                 {draft.faq.length === 0 && <p className="rounded-md border border-dashed border-border p-5 text-sm text-muted-foreground">Nenhuma pergunta adicionada. Você poderá incluir perguntas antes de salvar.</p>}
                 {draft.faq.map((item, index) => (
@@ -827,10 +1109,16 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                       <div className="space-y-2">
                         <Label htmlFor={`editor-faq-${index}-question`}>Pergunta <span className="text-destructive">*</span></Label>
                         <Input id={`editor-faq-${index}-question`} value={item.question} onChange={(event) => updateFaq(index, { question: event.target.value })} className={inputClassName} />
+                        {fieldActions(`faq-${index}-question`, 'question', item.question, question => ({
+                          ...draft, faq: draft.faq.map((entry, position) => position === index ? { ...entry, question } : entry),
+                        }))}
                       </div>
                       <div className="space-y-2">
                         <Label htmlFor={`editor-faq-${index}-answer`}>Resposta <span className="text-destructive">*</span></Label>
-                        <Textarea id={`editor-faq-${index}-answer`} value={item.answer} onChange={(event) => updateFaq(index, { answer: event.target.value })} rows={4} className={inputClassName} />
+                        <AutoResizeTextarea id={`editor-faq-${index}-answer`} value={item.answer} onChange={(event) => updateFaq(index, { answer: event.target.value })} rows={4} className={inputClassName} />
+                        {fieldActions(`faq-${index}-answer`, 'answer', item.answer, answer => ({
+                          ...draft, faq: draft.faq.map((entry, position) => position === index ? { ...entry, answer } : entry),
+                        }), item.question)}
                       </div>
                     </CardContent>
                   </Card>
@@ -838,7 +1126,7 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
               </div>
               <div className="flex items-start gap-3 rounded-md border border-border bg-secondary/20 p-4 text-sm text-muted-foreground">
                 <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-                <p>A assistência editorial automatizada está reservada para etapa posterior. Esta interface exige revisão e edição humana.</p>
+                <p>Revise e edite as perguntas e respostas antes de aprovar o artigo.</p>
               </div>
             </section>
           )}
@@ -863,7 +1151,8 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                 </div>
               </div>
               <div className="rounded-md border border-border p-4">
-                <p className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">Fontes oficiais automáticas</p>
+                <p className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">Fontes oficiais recomendadas</p>
+                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Referências pertencentes ao catálogo da área jurídica. Elas são recomendações institucionais e ainda não constituem resultado de pesquisa automatizada.</p>
                 <ul className="mt-3 grid gap-2 text-sm text-muted-foreground md:grid-cols-2">
                   {sources.map((source) => <li key={source.id} className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />{source.label}</li>)}
                 </ul>
@@ -970,7 +1259,6 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
               <li>Aprovação e publicação restritas à homologação local.</li>
               <li>Sem upload para R2.</li>
               <li>Sem publicação no site oficial ou agendamento.</li>
-              <li>Sem geração por IA.</li>
             </ul>
           </CardContent>
         </Card>
