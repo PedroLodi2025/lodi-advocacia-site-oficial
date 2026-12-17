@@ -41,6 +41,7 @@
 .legal-page__hero-stage {
   position: relative;
   isolation: isolate;
+  container-type: inline-size;
   width: min(1600px, calc(100vw - 32px));
   aspect-ratio: 1916 / 575;
   margin: 0 auto;
@@ -86,6 +87,32 @@
   padding-left: 25%;
 }
 
+/* Restrição exclusiva para títulos editoriais dinâmicos. As páginas
+   institucionais e os artigos históricos mantêm suas regras originais. */
+.legal-page__hero-title-content--dynamic {
+  inset: 0 35%;
+  padding: 1rem 0.5rem;
+  transform: translateX(3cqw);
+}
+
+.legal-page__hero-title-content--dynamic h1 {
+  max-width: 100%;
+  font-size: clamp(1.05rem, 5.1cqw, 2.95rem);
+  line-height: 0.98;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  text-wrap: balance;
+}
+
+.legal-page__hero-title-content--dynamic .legal-page__hero-title-line {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.legal-page__hero-title-content--dynamic.legal-page__hero-title-content--needs-short-title h1 {
+  font-size: clamp(1rem, 4.45cqw, 2.55rem);
+}
+
 .legal-page__eyebrow {
   margin-bottom: 0.5rem;
   color: #e6c982;
@@ -108,6 +135,115 @@
 
 .legal-page__hero-title-line {
   display: block;
+}
+
+/* A prévia administrativa possui uma faixa própria abaixo do cabeçalho fixo.
+   Estas regras não participam das páginas institucionais ou históricas. */
+.editorial-preview-page {
+  min-height: 100vh;
+  background: var(--legal-paper, #faf9f6);
+}
+
+.editorial-preview-page__admin-shell {
+  position: relative;
+  z-index: 40;
+  padding-top: 6rem;
+  background: #09090b;
+}
+
+.editorial-preview-page__admin-bar {
+  border-bottom: 1px solid rgb(201 163 91 / 0.28);
+  background: #09090b;
+  color: #f4f1ea;
+  box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 0.22);
+}
+
+.editorial-preview-page__admin-bar-inner {
+  display: flex;
+  min-height: 4.25rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0 auto;
+  padding: 0.75rem 1rem;
+}
+
+.editorial-preview-page__admin-status {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.editorial-preview-page__admin-status p {
+  overflow-wrap: anywhere;
+}
+
+.editorial-preview-page__admin-bar .text-foreground,
+.editorial-preview-page__admin-bar button {
+  color: #f4f1ea;
+}
+
+.editorial-preview-page__admin-bar button {
+  border-color: rgb(201 163 91 / 0.42);
+}
+
+.editorial-preview-page__admin-bar button:hover {
+  background: rgb(201 163 91 / 0.12);
+}
+
+/* O cabeçalho público não é alterado. Na prévia, o override local recupera
+   a superfície escura homologada e mantém os tokens legíveis mesmo quando a
+   página administrativa estiver em uma variação clara do tema. */
+.editorial-preview-page .legal-page > header {
+  background: #09090b !important;
+  border-color: rgb(201 163 91 / 0.35) !important;
+  color: #f4f1ea;
+}
+
+.editorial-preview-page .legal-page > header .bg-background {
+  background: #09090b !important;
+}
+
+.editorial-preview-page .legal-page > header .text-foreground {
+  color: #f4f1ea !important;
+}
+
+.editorial-preview-page .legal-page > header .text-muted-foreground {
+  color: rgb(244 241 234 / 0.72) !important;
+}
+
+.editorial-preview-page .legal-page > header .border-border {
+  border-color: rgb(201 163 91 / 0.28) !important;
+}
+
+.editorial-preview-page .legal-page__hero {
+  padding-top: 0;
+}
+
+@media (min-width: 768px) {
+  .editorial-preview-page__admin-bar-inner {
+    width: min(80rem, 100%);
+    padding-left: 2rem;
+    padding-right: 2rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .editorial-preview-page__admin-bar-inner {
+    align-items: stretch;
+    flex-direction: column;
+    padding-bottom: 0.875rem;
+    padding-top: 0.875rem;
+  }
+
+  .editorial-preview-page__admin-status {
+    align-items: flex-start;
+  }
+
+  .editorial-preview-page__admin-bar-inner > button {
+    align-self: flex-start;
+  }
 }
 
 .legal-page__context-nav {
@@ -537,6 +673,19 @@
     padding-left: 1rem;
   }
 
+  .legal-page__hero-title-content--dynamic {
+    inset: 0 28%;
+    padding: 0.75rem 0.35rem;
+  }
+
+  .legal-page__hero-title-content--dynamic h1 {
+    font-size: clamp(1rem, 5.8cqw, 2.1rem);
+  }
+
+  .legal-page__hero-title-content--dynamic.legal-page__hero-title-content--needs-short-title h1 {
+    font-size: clamp(0.95rem, 5cqw, 1.85rem);
+  }
+
   .legal-page__hero h1 {
     max-width: 100%;
     font-size: clamp(1.85rem, 8vw, 3rem);
@@ -600,4 +749,39 @@
   .legal-page__related-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* S6-D-E-FIX-02: o conteúdo de um rascunho pode conter subtítulos, palavras
+   técnicas ou URLs sem pontos de quebra. A correção é exclusiva da prévia
+   administrativa; as páginas públicas continuam usando as regras acima. */
+.editorial-preview-page .legal-page__split,
+.editorial-preview-page .legal-page__split-copy,
+.editorial-preview-page .legal-page__split-media,
+.editorial-preview-page .legal-page__section-header,
+.editorial-preview-page .legal-page__body,
+.editorial-preview-page .legal-page__faq-list,
+.editorial-preview-page .legal-page__sources,
+.editorial-preview-page .legal-page__contact-inner,
+.editorial-preview-page .legal-page__related {
+  min-width: 0;
+}
+
+.editorial-preview-page .legal-page__split-copy,
+.editorial-preview-page .legal-page__section-header,
+.editorial-preview-page .legal-page__body,
+.editorial-preview-page .legal-page__body p,
+.editorial-preview-page .legal-page__body a,
+.editorial-preview-page .legal-page__body li,
+.editorial-preview-page .legal-page__section-header h2,
+.editorial-preview-page .legal-page__faq-list summary,
+.editorial-preview-page .legal-page__faq-list details p,
+.editorial-preview-page .legal-page__related-card h3,
+.editorial-preview-page .legal-page__related-card p,
+.editorial-preview-page .legal-page__source,
+.editorial-preview-page .legal-page__contact p,
+.editorial-preview-page .legal-page__contact-details {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  white-space: normal;
 }

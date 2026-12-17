@@ -32,6 +32,8 @@ export interface LegalPageModel {
   parentService?: string;
   title: string;
   heroTitleLines?: string[];
+  dynamicTitle?: boolean;
+  heroTitleNeedsShortTitle?: boolean;
   eyebrow: string;
   summary: string;
   image: {
@@ -57,6 +59,7 @@ export interface LegalPageModel {
     title: string;
     description: string;
     canonicalPath: string;
+    robots?: string;
   };
 }
 

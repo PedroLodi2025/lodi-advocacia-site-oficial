@@ -1,0 +1,11 @@
+.editorial-draft-card-actions {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 0.75rem;
+  row-gap: 0.375rem;
+}
+
+@media (max-width: 24rem) {
+  .editorial-draft-card-actions {
+    grid-template-columns: 1fr;
+  }
+}

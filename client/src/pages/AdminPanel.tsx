@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/hooks/useAuth';
-import { Redirect } from 'wouter';
+import { Redirect, useLocation } from 'wouter';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -12,6 +12,8 @@ import { useToast } from '@/hooks/use-toast';
 import { Plus, Edit, Trash2, Users, FileText, ImageOff, LogOut } from 'lucide-react';
 import { getArticles, createArticle, updateArticle, deleteArticle, Article } from '@/lib/articles';
 import ArticleImageUpload from '@/components/admin/ArticleImageUpload';
+import EditorialEditor from '@/components/admin/EditorialEditor';
+import { EDITORIAL_PANEL_ENABLED } from '@/lib/editorialFeatureFlag';
 
 interface Profile {
   id: string;
@@ -22,7 +24,13 @@ interface Profile {
 
 const AdminPanel = () => {
   const { user, loading, signOut } = useAuth();
+  const [location] = useLocation();
   const { toast } = useToast();
+  const adminQuery = new URLSearchParams(location.split('?')[1] ?? '');
+  const requestedTab = adminQuery.get('tab') === 'editorial' ? 'editorial' : 'articles';
+  const requestedStep = Number(adminQuery.get('step'));
+  const initialEditorialStep = requestedStep >= 1 && requestedStep <= 4 ? requestedStep as 1 | 2 | 3 | 4 : 1;
+  const [activeTab, setActiveTab] = useState(requestedTab);
   const [articles, setArticles] = useState<Article[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [editingArticle, setEditingArticle] = useState<Article | null>(null);
@@ -47,6 +55,10 @@ const AdminPanel = () => {
   ];
 
   // Load articles and profiles only for confirmed administrators
+  useEffect(() => {
+    setActiveTab(requestedTab);
+  }, [requestedTab]);
+
   useEffect(() => {
     if (!loading && user && user.role === 'admin') {
       loadArticles();
@@ -233,8 +245,8 @@ const AdminPanel = () => {
       </header>
 
       <div className="container py-8 lg:py-10">
-        <Tabs defaultValue="articles" className="space-y-6">
-          <TabsList className="grid w-full max-w-md grid-cols-2">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+          <TabsList className={`grid w-full ${EDITORIAL_PANEL_ENABLED ? 'max-w-2xl grid-cols-3' : 'max-w-md grid-cols-2'}`}>
             <TabsTrigger value="articles" className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.08em] sm:text-[0.6875rem]">
               <FileText className="h-4 w-4" />
               <span>Artigos</span>
@@ -243,6 +255,12 @@ const AdminPanel = () => {
               <Users className="h-4 w-4" />
               <span>Usuários</span>
             </TabsTrigger>
+            {EDITORIAL_PANEL_ENABLED && (
+              <TabsTrigger value="editorial" className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.08em] sm:text-[0.6875rem]">
+                <FileText className="h-4 w-4" />
+                <span>Editor editorial</span>
+              </TabsTrigger>
+            )}
           </TabsList>
 
           {/* Articles Management */}
@@ -501,6 +519,15 @@ const AdminPanel = () => {
               </CardContent>
             </Card>
           </TabsContent>
+
+          {EDITORIAL_PANEL_ENABLED && (
+            <TabsContent value="editorial" className="space-y-6">
+              <EditorialEditor
+                initialDraftId={adminQuery.get('draft') ?? undefined}
+                initialStep={initialEditorialStep}
+              />
+            </TabsContent>
+          )}
 
           {/* Users Management */}
           <TabsContent value="users" className="space-y-6">

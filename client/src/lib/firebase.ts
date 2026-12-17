@@ -2,14 +2,17 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator } from 'firebase/auth';
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
 
+const LOCAL_EDITORIAL_MODE = import.meta.env?.VITE_EDITORIAL_DRAFTS_MODE === 'emulator';
+export const FIREBASE_EMULATORS_ENABLED = import.meta.env?.VITE_FIREBASE_EMULATOR === 'true' || LOCAL_EDITORIAL_MODE;
+
 const firebaseConfig = {
-  apiKey: "AIzaSyAKKLAXfNlwD6eqvkIltZhQ9F4TTPEHzek",
-  authDomain: "lodiadvocacia-79fd5.firebaseapp.com",
-  projectId: "lodiadvocacia-79fd5",
-  storageBucket: "lodiadvocacia-79fd5.firebasestorage.app",
-  messagingSenderId: "616201446435",
-  appId: "1:616201446435:web:c53eecd4e0b77bceaf3d96",
-  measurementId: "G-E7Z7T853MQ"
+  apiKey: FIREBASE_EMULATORS_ENABLED ? 'demo-api-key' : "AIzaSyAKKLAXfNlwD6eqvkIltZhQ9F4TTPEHzek",
+  authDomain: FIREBASE_EMULATORS_ENABLED ? 'demo-lodi-advocacia.firebaseapp.com' : "lodiadvocacia-79fd5.firebaseapp.com",
+  projectId: FIREBASE_EMULATORS_ENABLED ? 'demo-lodi-advocacia' : "lodiadvocacia-79fd5",
+  storageBucket: FIREBASE_EMULATORS_ENABLED ? 'demo-lodi-advocacia.firebasestorage.app' : "lodiadvocacia-79fd5.firebasestorage.app",
+  messagingSenderId: FIREBASE_EMULATORS_ENABLED ? '000000000000' : "616201446435",
+  appId: FIREBASE_EMULATORS_ENABLED ? '1:000000000000:web:demo' : "1:616201446435:web:c53eecd4e0b77bceaf3d96",
+  measurementId: FIREBASE_EMULATORS_ENABLED ? undefined : "G-E7Z7T853MQ"
 };
 
 // Initialize Firebase
@@ -18,6 +21,12 @@ const app = initializeApp(firebaseConfig);
 // Initialize Firebase services
 export const auth = getAuth(app);
 export const db = getFirestore(app);
+
+if (FIREBASE_EMULATORS_ENABLED) {
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  connectFirestoreEmulator(db, '127.0.0.1', 8085);
+  console.log('Firebase Auth e Firestore Emulator habilitados: demo-lodi-advocacia');
+}
 
 // Enable offline persistence
 try {

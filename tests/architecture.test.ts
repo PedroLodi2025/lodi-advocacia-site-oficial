@@ -66,6 +66,8 @@ describe('S2-C — Arquitetura estática consolidada', () => {
       'dev',
       'build',
       'preview',
+      'emulator:start',
+      'emulator:restore',
       'check',
       'test',
       'test:deterministic',
@@ -77,6 +79,9 @@ describe('S2-C — Arquitetura estática consolidada', () => {
       'test:media-security',
       'test:legal',
       'test:navigation',
+      'test:editorial-editor',
+      'test:editorial-preview',
+      'test:editorial-media',
     ]) {
       assert.strictEqual(typeof scripts[name], 'string', `script ausente: ${name}`);
     }
@@ -84,11 +89,28 @@ describe('S2-C — Arquitetura estática consolidada', () => {
     assert.strictEqual(scripts.dev, 'vite');
     assert.strictEqual(scripts.build, 'vite build');
     assert.strictEqual(scripts.preview, 'vite preview');
+    assert.strictEqual(scripts['emulator:start'], 'bash scripts/start-local-editorial.sh');
+    assert.strictEqual(scripts['emulator:restore'], 'node scripts/restore-local-editorial.mjs');
     assert.strictEqual(scripts.check, 'tsc');
     assert.strictEqual(
       scripts.test,
-      'npm run test:deterministic && npm run test:auth && npm run test:arch && npm run test:content && npm run test:legal && npm run test:navigation && npm run test:media && npm run test:media-security && npm run test:worker',
+      'npm run test:deterministic && npm run test:auth && npm run test:arch && npm run test:content && npm run test:legal && npm run test:navigation && npm run test:editorial && npm run test:editorial-editor && npm run test:editorial-preview && npm run test:editorial-media && npm run test:media && npm run test:media-security && npm run test:worker',
     );
+  });
+
+  it('A1b. Emuladores manual e automatizado possuem projetos, portas e restauração isolados', () => {
+    const testConfig = readJson('firebase.test.json');
+    const testScript = fs.readFileSync(path.join(root, 'scripts/test-rules.sh'), 'utf8');
+    const restoreScript = fs.readFileSync(path.join(root, 'scripts/restore-local-editorial.mjs'), 'utf8');
+
+    assert.strictEqual(testConfig.emulators.firestore.port, 18085);
+    assert.strictEqual(testConfig.emulators.firestore.host, '127.0.0.1');
+    assert.match(testScript, /demo-lodi-advocacia-tests/);
+    assert.match(testScript, /firebase\.test\.json/);
+    assert.match(testScript, /FIRESTORE_RULES_TEST_PORT/);
+    assert.match(restoreScript, /demo-lodi-advocacia/);
+    assert.match(restoreScript, /127\.0\.0\.1/);
+    assert.doesNotMatch(restoreScript, /clearFirestore|deleteAll|deleteCollection/);
   });
 
   it('A2. Scripts legados de backend foram removidos', () => {

@@ -11,8 +11,9 @@
 # Nenhuma variável global do sistema é alterada: o ambiente é definido apenas
 # para o processo deste script.
 #
-# Projeto utilizado: demo-lodi-advocacia (exclusivamente fictício).
-# Porta padrão do Firestore Emulator: 8085 (ver firebase.json).
+# Projeto e porta exclusivos da suíte: demo-lodi-advocacia-tests:18085.
+# O ambiente manual usa demo-lodi-advocacia:8085 e nunca é limpo por este
+# script.
 
 set -euo pipefail
 
@@ -35,7 +36,21 @@ fi
 
 echo "Usando Java $JAVA_MAJOR em $JAVA_HOME"
 
+TEST_PROJECT_ID="demo-lodi-advocacia-tests"
+TEST_FIRESTORE_PORT="18085"
+MANUAL_PROJECT_ID="demo-lodi-advocacia"
+MANUAL_FIRESTORE_PORT="8085"
+
+if [ "$TEST_PROJECT_ID" = "$MANUAL_PROJECT_ID" ] || [ "$TEST_FIRESTORE_PORT" = "$MANUAL_FIRESTORE_PORT" ]; then
+  echo "ERRO: isolamento inválido entre o projeto/porta de testes e a homologação manual." >&2
+  exit 1
+fi
+
+export FIRESTORE_RULES_TEST_PROJECT_ID="$TEST_PROJECT_ID"
+export FIRESTORE_RULES_TEST_PORT="$TEST_FIRESTORE_PORT"
+
 exec npx firebase emulators:exec \
-  --project demo-lodi-advocacia \
+  --config firebase.test.json \
+  --project "$TEST_PROJECT_ID" \
   --only firestore \
   "node --import tsx --test-reporter spec --test tests/firestore-rules.emulator.test.ts"
