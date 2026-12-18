@@ -1,6 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { editorialSystemPrompt, generateEditorial, parseEditorialInput } from './editorial-generation';
+import { editorialPromptForDate, editorialReferenceDate, generateEditorial, parseEditorialInput } from './editorial-generation';
+import { contextFits, groundedCompletion, prepareGrounding, verifyEditorialClaims } from './editorial-grounding';
+import { research } from '../legal-research';
+import type { EditorialGrounding, EditorialResearchPhase } from '../../client/src/lib/editorialAiTypes';
+import type { Complete } from './editorial-generation';
 
 const SESSION_COOKIE = 'editorial_ai_session';
 const SESSION_TTL_MS = 15 * 60 * 1000;
@@ -21,6 +25,7 @@ export interface LocalAiApiOptions {
   fetchImpl?: typeof fetch;
   tokenFactory?: () => string;
   now?: () => number;
+  researcher?: typeof research;
 }
 
 interface LocalSession {
@@ -28,6 +33,7 @@ interface LocalSession {
   expiresAt: number;
   diagnosticTimes: number[];
   inFlight: boolean;
+  grounding: Map<string, EditorialGrounding>;
 }
 
 interface ApiResponse {
@@ -68,7 +74,7 @@ const isStateChanging = (method: string): boolean => method === 'POST' || method
 
 export class LocalAiApi {
   private readonly sessions = new Map<string, LocalSession>();
-  private readonly options: Required<Pick<LocalAiApiOptions, 'allowedHost' | 'aiHost' | 'aiPort' | 'sessionTtlMs' | 'requestTimeoutMs' | 'fetchImpl' | 'tokenFactory' | 'now' | 'modelId'>> & Pick<LocalAiApiOptions, 'apiKey' | 'verifyAdminToken' | 'verifySessionProof'>;
+  private readonly options: Required<Pick<LocalAiApiOptions, 'allowedHost' | 'aiHost' | 'aiPort' | 'sessionTtlMs' | 'requestTimeoutMs' | 'fetchImpl' | 'tokenFactory' | 'now' | 'modelId' | 'researcher'>> & Pick<LocalAiApiOptions, 'apiKey' | 'verifyAdminToken' | 'verifySessionProof'>;
   private inferenceActive = false;
   private generationTimes: number[] = [];
 
@@ -86,6 +92,7 @@ export class LocalAiApi {
       apiKey: options.apiKey,
       verifyAdminToken: options.verifyAdminToken,
       verifySessionProof: options.verifySessionProof,
+      researcher: options.researcher || research,
     };
   }
 
@@ -96,11 +103,24 @@ export class LocalAiApi {
     const controller = new AbortController();
     const abort = () => controller.abort();
     response.once('close', abort);
+    let streaming = false;
+    const progress = (phase: EditorialResearchPhase) => {
+      if (request.headers.accept !== 'application/x-ndjson' || response.destroyed) return;
+      if (!streaming) {
+        response.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        streaming = true;
+      }
+      response.write(JSON.stringify({ type: 'progress', phase }) + '\n');
+    };
     let result: ApiResponse;
-    try { result = await this.process(request, pathname, controller.signal); }
+    try { result = await this.process(request, pathname, controller.signal, progress); }
     catch { result = jsonResponse(400, { error: 'Solicitação inválida.' }); }
     finally { response.off('close', abort); }
     if (response.destroyed) return;
+    if (streaming) {
+      response.end(JSON.stringify({ type: 'result', status: result.status, body: result.body }) + '\n');
+      return;
+    }
     response.statusCode = result.status;
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
     response.setHeader('Cache-Control', 'no-store');
@@ -109,7 +129,7 @@ export class LocalAiApi {
     response.end(JSON.stringify(result.body));
   }
 
-  private async process(request: IncomingMessage, pathname: string, signal: AbortSignal): Promise<ApiResponse> {
+  private async process(request: IncomingMessage, pathname: string, signal: AbortSignal, progress: (phase: EditorialResearchPhase) => void): Promise<ApiResponse> {
     const method = request.method || 'GET';
     if (!isLoopbackRequest(request, this.options.allowedHost)) return jsonResponse(403, { error: 'Acesso local não autorizado.' });
     if (isStateChanging(method) && request.headers.origin !== `http://${this.options.allowedHost}`) {
@@ -131,7 +151,7 @@ export class LocalAiApi {
     if (pathname === '/api/editorial-ai/generate' && method === 'POST') {
       const authorized = await this.options.verifyAdminToken?.(session.idToken).catch(() => false);
       if (!authorized) return jsonResponse(403, { error: 'Autorização administrativa não confirmada.' });
-      return this.generate(request, signal);
+      return this.generate(request, session, signal, progress);
     }
     return jsonResponse(404, { error: 'Operação editorial local inexistente.' });
   }
@@ -159,7 +179,7 @@ export class LocalAiApi {
     this.deleteSession(request);
     for (const [key, session] of this.sessions) if (session.expiresAt <= this.options.now()) this.sessions.delete(key);
     if (this.sessions.size >= 64) return jsonResponse(429, { error: 'Limite de sessões locais atingido.' });
-    this.sessions.set(token, { idToken: body.idToken, expiresAt: this.options.now() + this.options.sessionTtlMs, diagnosticTimes: [], inFlight: false });
+    this.sessions.set(token, { idToken: body.idToken, expiresAt: this.options.now() + this.options.sessionTtlMs, diagnosticTimes: [], inFlight: false, grounding: new Map() });
     return jsonResponse(201, { authenticated: true }, { 'Set-Cookie': `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/api/editorial-ai; Max-Age=${Math.floor(this.options.sessionTtlMs / 1000)}` });
   }
 
@@ -184,27 +204,52 @@ export class LocalAiApi {
     return jsonResponse(200, { available, label: available ? 'Assistente editorial disponível.' : 'Assistente editorial indisponível.' });
   }
 
-  private async generate(request: IncomingMessage, disconnected: AbortSignal): Promise<ApiResponse> {
+  private async generate(request: IncomingMessage, session: LocalSession, disconnected: AbortSignal, progress: (phase: EditorialResearchPhase) => void): Promise<ApiResponse> {
     if (!this.options.apiKey) return jsonResponse(503, { error: 'Assistente editorial indisponível.' });
     let input;
     try { input = parseEditorialInput(JSON.parse(await readBody(request))); }
     catch { return jsonResponse(400, { error: 'Dados de geração inválidos ou acima do limite.' }); }
     if (!input) return jsonResponse(400, { error: 'Informe o tema ou título do artigo para continuar.' });
     const now = this.options.now();
+    const referenceDate = editorialReferenceDate(now);
+    const systemPrompt = editorialPromptForDate(referenceDate);
     this.generationTimes = this.generationTimes.filter(timestamp => now - timestamp < 60_000);
     if (this.inferenceActive || this.generationTimes.length >= 5) {
       return jsonResponse(429, { error: 'Assistente ocupado. Aguarde antes de tentar novamente.' });
     }
     this.inferenceActive = true;
     this.generationTimes.push(now);
-    const timeout = this.options.requestTimeoutMs * (input.operation === 'article' ? 2 : 1);
+    const searching = input.operation === 'article' && input.search !== false;
+    const timeout = this.options.requestTimeoutMs * (input.operation === 'article' ? 2 : 1) + (searching ? 20_000 : 0);
     const signal = AbortSignal.any([disconnected, AbortSignal.timeout(timeout)]);
     try {
-      const result = await generateEditorial(input, async (instruction, data, maxTokens, output) => {
+      let grounding: EditorialGrounding | undefined;
+      if (searching && input.operation === 'article') {
+        progress('researching');
+        try {
+          const recovered = await this.options.researcher(input.theme, {
+            signal, now: new Date(now), onSelecting: () => progress('selecting'),
+          });
+          grounding = await prepareGrounding(input, recovered, now) ?? undefined;
+        } catch {
+          signal.throwIfAborted();
+        }
+        signal.throwIfAborted();
+        if (!grounding) return jsonResponse(422, { reason: 'insufficient-research', error: 'Não foram encontradas evidências oficiais suficientes.' });
+      } else if ('researchId' in input && input.researchId) {
+        const saved = session.grounding.get(input.researchId);
+        if (!saved || saved.id !== input.researchId || saved.expiresAt <= now || saved.area !== input.area || saved.theme !== input.theme.trim()) {
+          return jsonResponse(409, { reason: 'expired-research', error: 'As referências da pesquisa não estão mais disponíveis.' });
+        }
+        grounding = { ...saved, references: {} };
+      }
+      progress('generating');
+      const complete: Complete = async (instruction, data, maxTokens, output, systemOverride) => {
         signal.throwIfAborted();
         const userContent = instruction + '\nDados editoriais: ' + JSON.stringify(data);
         // Limite conservador em bytes UTF-8, com margem para o template local.
-        if (Buffer.byteLength(userContent + editorialSystemPrompt) + maxTokens + 192 > 4096) throw new Error('editorial-budget');
+        const activeSystemPrompt = systemOverride ?? systemPrompt;
+        if (!contextFits(instruction, data, maxTokens, activeSystemPrompt)) throw new Error('editorial-budget');
         const upstream = await this.options.fetchImpl(`http://${this.options.aiHost}:${this.options.aiPort}/v1/chat/completions`, {
           method: 'POST', redirect: 'error', signal,
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.options.apiKey}` },
@@ -213,7 +258,7 @@ export class LocalAiApi {
             response_format: output
               ? { type: 'json_schema', json_schema: { ...output, strict: true } }
               : { type: 'json_object' },
-            messages: [{ role: 'system', content: editorialSystemPrompt }, { role: 'user', content: userContent }],
+            messages: [{ role: 'system', content: activeSystemPrompt }, { role: 'user', content: userContent }],
           }),
         });
         if (!upstream.ok) throw new Error('editorial-unavailable');
@@ -221,8 +266,22 @@ export class LocalAiApi {
         const choice = payload?.choices?.[0];
         if (choice?.finish_reason !== 'stop' || typeof choice.message?.content !== 'string') throw new Error('invalid-editorial-output');
         return JSON.parse(choice.message.content);
-      });
-      return jsonResponse(200, result);
+      };
+      const result = await generateEditorial(input, grounding ? groundedCompletion(complete, grounding, input.operation, systemPrompt) : complete);
+      signal.throwIfAborted();
+      if (input.operation === 'article' && grounding && 'article' in result) {
+        const review = await verifyEditorialClaims(complete, result.article, grounding, referenceDate);
+        grounding.reviewWarnings = review.warnings;
+        grounding.reviewCoverage = review.coverage;
+        signal.throwIfAborted();
+      }
+      progress('preparing');
+      if (input.operation === 'article' && grounding) {
+        for (const [id, previous] of session.grounding) if (previous.expiresAt <= now) session.grounding.delete(id);
+        session.grounding.set(grounding.id, grounding);
+        if (session.grounding.size > 4) session.grounding.delete(session.grounding.keys().next().value!);
+      }
+      return jsonResponse(200, { ...result, ...(grounding ? { grounding } : {}) });
     } catch (error) {
       if (signal.aborted) return jsonResponse(504, { error: 'A geração foi interrompida ou excedeu o tempo disponível.' });
       if (error instanceof Error && error.message === 'editorial-budget') return jsonResponse(422, { error: 'Reduza o material de referência ou o texto de entrada para gerar a sugestão.' });

@@ -26,7 +26,7 @@
     "test:content": "node --test-reporter spec --import tsx --test tests/content.test.ts",
     "test:legal": "node --test-reporter spec --import tsx --test tests/legal-page.test.ts",
     "test:navigation": "node --test-reporter spec --import tsx --test tests/navigation.test.ts",
-    "test:editorial": "node --test-reporter spec --import tsx --test tests/editorial-model.test.ts",
+    "test:editorial": "node --test-reporter spec --import tsx --test tests/editorial-model.test.ts tests/legal-research.test.ts",
     "test:editorial-ai": "node --test-reporter spec --import tsx --test tests/editorial-ai-manager.test.ts",
     "test:editorial-ai-local": "node --test-reporter spec --import tsx --test tests/editorial-ai-local.test.ts",
     "test:editorial-editor": "node --test-reporter spec --import tsx --test tests/editorial-editor.test.ts",

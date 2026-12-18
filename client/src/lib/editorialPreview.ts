@@ -1,6 +1,7 @@
 import { getLegalAreaCatalogEntry, getOfficialSourcesForArea } from './legalCatalog';
 import { formatEditorialHeroTitle } from './editorialHeroTitle';
 import type { EditorialArticleDraft } from './editorialTypes';
+import type { EditorialGroundingDisplay } from './editorialAiTypes';
 import type { LegalPageModel } from './legalPages';
 
 const PREVIEW_ROBOTS = 'noindex,nofollow,noarchive';
@@ -16,11 +17,55 @@ const servicePaths = {
 const mapSourceKind = (kind: 'government' | 'court' | 'regulator'): 'government' | 'court' | 'document' =>
   kind === 'court' ? 'court' : kind === 'government' ? 'government' : 'document';
 
-export const buildEditorialPreviewPage = (draft: EditorialArticleDraft): LegalPageModel => {
+const normalizeOfficialUrl = (value: string): string => {
+  try {
+    const url = new URL(value);
+    url.protocol = url.protocol.toLowerCase();
+    url.hostname = url.hostname.toLowerCase();
+    url.hash = '';
+    url.pathname = url.pathname.replace(/\/+$/, '') || '/';
+    return url.toString();
+  } catch {
+    return value.trim().replace(/#.*$/, '').replace(/\/+$/, '');
+  }
+};
+
+const researchDocumentIdentity = (documentId: string, url: string): string =>
+  documentId.trim() || `url:${normalizeOfficialUrl(url)}`;
+
+export const buildEditorialPreviewPage = (draft: EditorialArticleDraft, grounding?: EditorialGroundingDisplay): LegalPageModel => {
   const category = getLegalAreaCatalogEntry(draft.category_id);
   const sources = getOfficialSourcesForArea(draft.category_id);
   const parentPath = servicePaths[draft.category_id];
   const heroTitle = formatEditorialHeroTitle(draft.title);
+  const researchReferences = grounding ? (() => {
+    const selectedIds = new Set(grounding.disclosedReferenceIds ?? Object.values(grounding.references).flat());
+    const grouped = new Map<string, {
+      first: (typeof grounding.evidence)[number];
+      snippets: Array<{ id: string; locator: string; excerpt: string }>;
+    }>();
+
+    for (const item of grounding.evidence) {
+      if (!selectedIds.has(item.id)) continue;
+      const identity = researchDocumentIdentity(item.documentId, item.url);
+      const current = grouped.get(identity);
+      const snippet = { id: item.id, locator: item.locator, excerpt: item.excerpt };
+      if (current) current.snippets.push(snippet);
+      else grouped.set(identity, { first: item, snippets: [snippet] });
+    }
+
+    return Array.from(grouped.values()).map(({ first, snippets }) => ({
+      id: first.id,
+      documentId: first.documentId || undefined,
+      label: first.title,
+      url: first.url,
+      kind: first.nature === 'precedente' ? 'court' as const : first.nature === 'orientacao' || first.nature === 'comunicado' ? 'government' as const : 'document' as const,
+      metadata: [first.issuer, first.number ? `nº ${first.number}` : '', first.publishedAt ? `publicação ${first.publishedAt}` : ''].filter(Boolean).join(' · '),
+      snippets,
+      excerpt: snippets[0].excerpt,
+      locator: snippets[0].locator,
+    }));
+  })() : undefined;
 
   return {
     slug: `artigos/${draft.slug}`,
@@ -65,6 +110,7 @@ export const buildEditorialPreviewPage = (draft: EditorialArticleDraft): LegalPa
       url: source.url,
       kind: mapSourceKind(source.kind),
     })),
+    researchReferences,
     seo: {
       title: draft.seo.title,
       description: draft.seo.description,
