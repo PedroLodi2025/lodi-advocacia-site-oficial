@@ -21,6 +21,25 @@ export interface LegalPageSource {
   icon?: string;
 }
 
+export interface LegalPageResearchReference {
+  id: string;
+  /** Identidade do documento, sem expor os localizadores de seus trechos. */
+  documentId?: string;
+  label: string;
+  url: string;
+  kind: 'government' | 'court' | 'document';
+  metadata: string;
+  /** Todos os trechos selecionados pertencentes ao mesmo documento. */
+  snippets: Array<{
+    id: string;
+    locator: string;
+    excerpt: string;
+  }>;
+  /** Mantidos para compatibilidade com consumidores anteriores do modelo. */
+  excerpt: string;
+  locator: string;
+}
+
 export interface LegalPageNavigationLink {
   label: string;
   href: string;
@@ -47,6 +66,7 @@ export interface LegalPageModel {
   relatedArticleIds?: string[];
   excludedRelatedArticleIds?: string[];
   sources: LegalPageSource[];
+  researchReferences?: LegalPageResearchReference[];
   navigation?: {
     home: LegalPageNavigationLink;
     parent: LegalPageNavigationLink;

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type TextareaHTMLAttributes } from 'react';
-import { AlertCircle, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Eye, FilePlus2, Pencil, Save, SlidersHorizontal, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { AlertCircle, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Eye, ExternalLink, FilePlus2, Pencil, Save, SlidersHorizontal, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -51,7 +51,8 @@ import {
 import type { EditorialArticleDraft, EditorialAssetReference, EditorialBlock, EditorialFaqItem, LegalAreaId } from '@/lib/editorialTypes';
 import './editorial-editor.css';
 import { EditorialAiActionFeedback, EditorialAiAvailability, EditorialConfirmationModal, useEditorialAssistant } from './EditorialAiAvailability';
-import { EDITORIAL_AI_THEME_REQUIRED, isEditorialAiTheme, type EditorialField } from '@/lib/editorialAiTypes';
+import { EDITORIAL_AI_THEME_REQUIRED, isEditorialAiTheme, type EditorialField, type EditorialGrounding } from '@/lib/editorialAiTypes';
+import { createEditorialResearchReceipt, getEditorialResearchReceipt, saveEditorialResearchReceipt } from '@/lib/editorialResearchReceipt';
 import { undoEditorialGeneration } from '@/lib/editorialAiDraft';
 
 const STEP_LABELS = [
@@ -63,7 +64,7 @@ const STEP_LABELS = [
 
 const inputClassName = 'border-border bg-background text-foreground';
 const useAssistant: typeof useEditorialAssistant = import.meta.env.DEV ? useEditorialAssistant : () => ({
-  status: 'unavailable', busy: false, notice: undefined, target: undefined, review: undefined, run: async () => {}, cancel: () => {},
+  status: 'unavailable', busy: false, phase: undefined, insufficient: false, notice: undefined, target: undefined, review: undefined, run: async () => {}, cancel: () => {},
 });
 
 const AutoResizeTextarea = ({ value, className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) => {
@@ -75,6 +76,145 @@ const AutoResizeTextarea = ({ value, className, ...props }: TextareaHTMLAttribut
     element.style.height = `${element.scrollHeight}px`;
   }, [value]);
   return <Textarea ref={ref} value={value} {...props} className={`${className ?? ''} resize-none overflow-hidden`} />;
+};
+
+type GroundingReviewState = 'confirmed' | 'needs-review';
+
+const groundingStatusLabels = {
+  complete: 'Pesquisa concluída',
+  partial: 'Pesquisa parcial',
+  insufficient: 'Evidências insuficientes',
+  withoutResearch: 'Geração sem pesquisa',
+} as const;
+
+const groundingStageFields = (stage: string): string[] => {
+  if (stage === 'identification') return ['title', 'summary'];
+  if (stage === 'faqs') return ['faqs', 'faq-0-question', 'faq-0-answer', 'faq-1-question', 'faq-1-answer', 'faq-2-question', 'faq-2-answer', 'faq-3-question', 'faq-3-answer'];
+  const block = stage.match(/^block-(\d+)$/)?.[1];
+  return block === undefined ? [stage] : [`block-${block}-subtitle`, `block-${block}-text`];
+};
+
+type EditorialLimitationMessage = {
+  kind: 'unavailable' | 'known';
+  text: string;
+};
+
+const editorialLimitationMessage = (limitation: string): EditorialLimitationMessage => {
+  const value = limitation.toLowerCase();
+  if (/econn|connection reset|connection refused|timed? ?out|timeout|http\s*[45]\d\d|fetch failed|socket|dns|temporariamente indisponível|fonte indisponível/.test(value)) {
+    return {
+      kind: 'unavailable',
+      text: 'Uma fonte oficial ficou temporariamente indisponível. A pesquisa utilizou as demais fontes disponíveis.',
+    };
+  }
+  if (/índice temático disponível neste piloto/.test(value)) {
+    return { kind: 'known', text: 'O índice temático desta área ainda está disponível apenas neste piloto.' };
+  }
+  if (/não reconhecido|formato|estrutura|texto indisponível|publicação original/.test(value)) {
+    return { kind: 'known', text: 'Uma limitação conhecida da fonte reduziu os documentos aproveitáveis nesta pesquisa.' };
+  }
+  return { kind: 'known', text: 'Uma limitação da fonte reduziu os documentos aproveitáveis nesta pesquisa.' };
+};
+
+const EditorialGroundingPanel = ({
+  grounding,
+  status,
+  recommendedSources,
+  reviewState,
+  onToggleDisclosure,
+}: {
+  grounding?: EditorialGrounding;
+  status: keyof typeof groundingStatusLabels;
+  recommendedSources: ReturnType<typeof getEditorialSources>;
+  reviewState: Record<string, GroundingReviewState>;
+  onToggleDisclosure: (id: string) => void;
+}) => {
+  const evidence = grounding?.evidence ?? [];
+  const citedIds = new Set(Object.values(grounding?.references ?? {}).flat());
+  const disclosedIds = new Set(grounding?.disclosedReferenceIds ?? Array.from(citedIds));
+  const limitationMessages = grounding?.sources
+    .flatMap((source) => source.limitations.map(editorialLimitationMessage)) ?? [];
+  const unavailableMessages = Array.from(new Set(limitationMessages.filter((item) => item.kind === 'unavailable').map((item) => item.text)));
+  const knownLimitationMessages = Array.from(new Set(limitationMessages.filter((item) => item.kind === 'known').map((item) => item.text)));
+
+  return (
+    <div className="space-y-4 rounded-md border border-primary/30 bg-primary/5 p-4" data-testid="editorial-grounding-panel">
+      <div>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-xs font-semibold uppercase tracking-[0.08em] text-primary">Fundamentação jurídica</p>
+          <Badge variant="outline" className="border-primary/40 text-primary">{groundingStatusLabels[status]}</Badge>
+        </div>
+        <p className="mt-2 text-sm text-muted-foreground">
+          {status === 'insufficient'
+            ? 'A pesquisa não encontrou evidências suficientes. O artigo ainda pode ser revisado e salvo manualmente.'
+            : grounding ? 'Estas são as evidências recuperadas e os vínculos declarados pelo assistente. Confirme cada associação antes de divulgar.' : 'O conteúdo não foi confrontado com fontes recuperadas. Não é apresentado como atualizado ou juridicamente verificado; revise e salve manualmente.'}
+        </p>
+      </div>
+
+      {grounding && <>
+        {grounding.reviewWarnings && <div className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3">
+          <h3 className="text-sm font-semibold text-foreground">Pontos para conferência editorial</h3>
+          {grounding.reviewCoverage && <p className="text-xs text-muted-foreground">Conferência {grounding.reviewCoverage.status === 'complete' ? 'concluída' : grounding.reviewCoverage.status === 'partial' ? 'parcial' : 'indisponível'} · {grounding.reviewCoverage.reviewedParts} de {grounding.reviewCoverage.totalParts} partes conferidas{grounding.reviewCoverage.referenceDate ? ` · data de referência ${grounding.reviewCoverage.referenceDate}` : ''}.</p>}
+          <p className="text-xs text-muted-foreground">A conferência automática é um auxílio e não garante correção jurídica. Revise os alertas antes de aprovar; a edição e o salvamento manual continuam disponíveis.</p>
+          {grounding.reviewWarnings.length
+            ? <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">{grounding.reviewWarnings.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}</ul>
+            : <p className="text-xs text-muted-foreground">Não foram identificados alertas nesta conferência auxiliar. A revisão humana continua necessária.</p>}
+        </div>}
+        <div className="space-y-3">
+          <h3 className="text-sm font-semibold text-foreground">Documentos e trechos recuperados</h3>
+          {evidence.length === 0 && <p className="text-sm text-muted-foreground">Nenhum trecho recuperado.</p>}
+          {evidence.map((item) => {
+            const cited = citedIds.has(item.id);
+            const disclosed = disclosedIds.has(item.id);
+            const requiresReview = Object.entries(grounding.references).some(([field, ids]) => ids.includes(item.id)
+              && groundingStageFields(field).some((associatedField) => reviewState[associatedField] === 'needs-review'));
+            return (
+              <details key={item.id} className="rounded-md border border-border bg-background/60 p-3">
+                <summary className="cursor-pointer list-none">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <span className="shrink-0 rounded border border-primary/30 px-1.5 py-0.5 text-xs font-semibold text-primary">{item.id}</span>
+                    <span className="min-w-0 flex-1 text-sm font-medium text-foreground">{item.title}<span className="mt-1 block text-xs font-normal text-muted-foreground">{item.issuer}{item.number ? ` · nº ${item.number}` : ''}{item.publishedAt ? ` · publicação ${item.publishedAt}` : ''}</span></span>
+                    {cited && <Badge variant="outline" className="shrink-0 border-emerald-500/40 text-emerald-700">Vinculada</Badge>}
+                  </div>
+                </summary>
+                <div className="mt-3 space-y-3 pl-9 text-sm text-muted-foreground">
+                  <p>{item.locator}: {item.excerpt}</p>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                    <label className="flex items-center gap-2 text-foreground">
+                      <input type="checkbox" checked={disclosed} onChange={() => onToggleDisclosure(item.id)} />
+                      Selecionar para divulgação
+                    </label>
+                    {requiresReview && <span className="text-amber-700">Associação requer nova conferência após edição.</span>}
+                    <a className="inline-flex items-center gap-1 text-primary underline" href={item.url} target="_blank" rel="noreferrer">
+                      Documento oficial <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
+                  </div>
+                </div>
+              </details>
+            );
+          })}
+        </div>
+
+        {unavailableMessages.length > 0 && <div className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3">
+          <h3 className="text-sm font-semibold text-foreground">Indisponibilidade de fontes</h3>
+          <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">{unavailableMessages.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul>
+        </div>}
+
+        {knownLimitationMessages.length > 0 && <div className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3">
+          <h3 className="text-sm font-semibold text-foreground">Limitações conhecidas da pesquisa</h3>
+          <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">{knownLimitationMessages.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul>
+        </div>}
+
+        <p className="text-xs text-muted-foreground">“Vinculada” identifica referências retornadas pelo assistente. “Selecionar para divulgação” controla apenas a seção pública da pré-visualização. Nenhuma dessas marcações atribui validade automática ao conteúdo.</p>
+      </>}
+
+      <details className="rounded-md border border-border bg-background/40 p-3">
+        <summary className="cursor-pointer text-sm font-semibold text-foreground">Fontes oficiais recomendadas</summary>
+        <p className="mt-2 text-xs text-muted-foreground">Referências pertencentes ao catálogo da área jurídica. Elas são recomendações institucionais e ainda não constituem resultado de pesquisa automatizada.</p>
+        <ul className="mt-2 grid gap-2 text-xs text-muted-foreground md:grid-cols-2">{recommendedSources.map((source) => <li key={source.id} className="flex items-start gap-2"><Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />{source.label}</li>)}</ul>
+      </details>
+    </div>
+  );
 };
 
 const faqMarks = (faq: EditorialFaqItem[]) => Object.fromEntries(faq.flatMap((item, index) => [
@@ -189,13 +329,17 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
   const themeInput = useRef<HTMLInputElement>(null);
   const [guidance, setGuidance] = useState('');
   const [reference, setReference] = useState('');
+  const [searchOfficial, setSearchOfficial] = useState(true);
+  const [grounding, setGrounding] = useState<EditorialGrounding>();
+  const [groundingStatus, setGroundingStatus] = useState<keyof typeof groundingStatusLabels>('withoutResearch');
+  const [groundingReview, setGroundingReview] = useState<Record<string, GroundingReviewState>>({});
   const [suggestedCategory, setSuggestedCategory] = useState<LegalAreaId>();
   const [pendingAssistantConfirmation, setPendingAssistantConfirmation] = useState<'article' | 'category'>();
   const [generatedFields, setGeneratedFields] = useState<Record<string, string>>({});
   const [imageSuggestions, setImageSuggestions] = useState<string[]>([]);
   const [generationUndo, setGenerationUndo] = useState<{
     before: EditorialArticleDraft; generated: EditorialArticleDraft;
-    marks: Record<string, string>; images: string[];
+    marks: Record<string, string>; images: string[]; grounding?: EditorialGrounding; groundingReview: Record<string, GroundingReviewState>;
   }>();
   const [generationNotice, setGenerationNotice] = useState('');
   const assistantEnabled = import.meta.env.DEV && EDITORIAL_DRAFTS_MODE === 'emulator' && Boolean(user?.isAdmin);
@@ -270,6 +414,15 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
     };
   };
 
+  const restoreResearchReceipt = async (owner: string | undefined, id: string, revision: number): Promise<void> => {
+    if (!owner) return;
+    const receipt = await getEditorialResearchReceipt(owner, id, revision).catch(() => null);
+    if (!receipt) return;
+    setGrounding({ ...receipt.grounding, theme: '' } as EditorialGrounding);
+    setGroundingStatus(receipt.grounding.status);
+    setGroundingReview(receipt.reviewState ?? {});
+  };
+
   useEffect(() => {
     let mounted = true;
     setIsLoading(true);
@@ -289,6 +442,7 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
         clearGeneration();
         setDraft(hydrated);
         await loadLocalPreviews(hydrated);
+        await restoreResearchReceipt(user?.id, initialDraftId, hydrated.revision);
         setActiveDraftId(initialDraftId);
         setStep(initialStep);
         setHighestStep(initialStep);
@@ -303,7 +457,7 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
     return () => {
       mounted = false;
     };
-  }, [initialDraftId, initialStep, toast]);
+  }, [initialDraftId, initialStep, toast, user?.id]);
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -324,14 +478,24 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
     setIsDirty(true);
   };
 
+  const markGroundingNeedsReview = (fields: string[]) => {
+    if (!grounding) return;
+    setGroundingReview((current) => Object.fromEntries([
+      ...Object.entries(current),
+      ...fields.map((field) => [field, 'needs-review' as const]),
+    ]));
+  };
+
   const updateBlock = (index: number, updates: Partial<EditorialBlock>) => {
     const blocks = draft.blocks.map((block, blockIndex) => blockIndex === index ? { ...block, ...updates } : block) as [EditorialBlock, EditorialBlock, EditorialBlock];
     updateDraft({ ...draft, blocks });
+    markGroundingNeedsReview(Object.keys(updates).filter((field) => field === 'subtitle' || field === 'text').map((field) => `block-${index}-${field}`));
   };
 
   const updateFaq = (index: number, updates: Partial<EditorialFaqItem>) => {
     const faq = draft.faq.map((item, itemIndex) => itemIndex === index ? { ...item, ...updates } : item);
     updateDraft({ ...draft, faq });
+    markGroundingNeedsReview(Object.keys(updates).filter((field) => field === 'question' || field === 'answer').map((field) => `faq-${index}-${field}`));
   };
 
   const handleTitleChange = (title: string) => {
@@ -342,6 +506,7 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
       slug,
       seo: { ...draft.seo, title: title ? `${title} | Lodi Advocacia` : '', canonical_path: slug ? `/artigos/${slug}` : '' },
     });
+    markGroundingNeedsReview(['title']);
   };
 
   const handleSummaryChange = (summary: string) => {
@@ -353,11 +518,15 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
         description: summary ? `Informações gerais sobre ${currentCategory.label.toLowerCase()} e análise individualizada do caso concreto.` : '',
       },
     });
+    markGroundingNeedsReview(['summary']);
   };
 
   const handleCategoryChange = (categoryId: LegalAreaId) => {
     updateDraft(hydrateCatalogImageAlts(changeEditorialCategory({ ...draft, category_id: categoryId }, categoryId)));
     setSuggestedCategory(undefined);
+    setGrounding(undefined);
+    setGroundingStatus('withoutResearch');
+    setGroundingReview({});
   };
 
   const requestCategorySuggestion = () => {
@@ -510,17 +679,26 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
     try {
       const payload = { ...withoutId(draft), status: 'draft' as const, revision: activeDraftId ? draft.revision + 1 : 1 };
       const store = getEditorialDraftStore();
-      if (activeDraftId) {
-        await updateEditorialDraft(activeDraftId, payload, store);
+      let savedId = activeDraftId;
+      if (savedId) {
+        await updateEditorialDraft(savedId, payload, store);
       } else {
-        const id = await createEditorialDraft(payload, store);
-        setActiveDraftId(id);
+        savedId = await createEditorialDraft(payload, store);
+        setActiveDraftId(savedId);
+      }
+      let receiptFailed = false;
+      if (assistantEnabled && user?.id && grounding && grounding.area === draft.category_id) {
+        try {
+          await saveEditorialResearchReceipt(await createEditorialResearchReceipt(user.id, savedId, { ...draft, revision: payload.revision }, grounding, generatedFields, groundingReview));
+        } catch { receiptFailed = true; }
       }
       await refreshEditorialList(store);
       setDraft((current) => ({ ...current, revision: payload.revision, status: 'draft' }));
       setIsDirty(false);
       setErrors([]);
-      toast({ title: 'Rascunho salvo', description: 'O conteúdo foi salvo apenas como rascunho editorial.' });
+      toast({ title: 'Rascunho salvo', description: receiptFailed
+        ? 'O conteúdo foi salvo, mas não foi possível guardar as referências neste dispositivo.'
+        : 'O conteúdo foi salvo apenas como rascunho editorial.' });
     } catch (error) {
       toast({
         title: 'Erro ao salvar rascunho',
@@ -581,6 +759,7 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
       setCropFocus({});
       setDraft(hydrated);
       await loadLocalPreviews(hydrated);
+      await restoreResearchReceipt(user?.id, id, hydrated.revision);
       setActiveDraftId(id);
       setStep(1);
       setHighestStep(1);
@@ -687,14 +866,19 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
   };
 
   const assistantTheme = theme.trim() || draft.title.trim();
+  const researchId = searchOfficial && grounding && grounding.area === draft.category_id &&
+    grounding.theme === assistantTheme && grounding.expiresAt > Date.now() ? grounding.id : undefined;
   const clearGeneration = () => {
     setGeneratedFields({});
     setImageSuggestions([]);
     setGenerationUndo(undefined);
     setGenerationNotice('');
+    setGrounding(undefined);
+    setGroundingStatus('withoutResearch');
+    setGroundingReview({});
   };
   const rememberGeneration = (next: EditorialArticleDraft, marks: Record<string, string>, images = imageSuggestions) => {
-    setGenerationUndo({ before: draft, generated: next, marks: generatedFields, images: imageSuggestions });
+    setGenerationUndo({ before: draft, generated: next, marks: generatedFields, images: imageSuggestions, grounding, groundingReview });
     setGeneratedFields({ ...generatedFields, ...marks });
     setImageSuggestions(images);
     setGenerationNotice('');
@@ -732,9 +916,17 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                 disabled={assistant.busy || assistant.status !== 'available' || (field !== 'title' && assistantTheme.length < 5)}
                 onClick={() => void assistant.run({
                   input: { operation, field, area: draft.category_id,
-                    theme: assistantTheme || 'Título para artigo da área selecionada', context, current: operation === 'suggest' && field !== 'answer' && field !== 'question' ? '' : current },
+                    theme: assistantTheme || 'Título para artigo da área selecionada', context, current: operation === 'suggest' && field !== 'answer' && field !== 'question' ? '' : current,
+                    ...(researchId ? { researchId } : {}) },
                   target, replaces: Boolean(current.trim()),
-                  apply: result => { if ('text' in result) rememberGeneration(apply(result.text), { [target]: result.text }); },
+                  apply: result => {
+                    if ('text' in result) {
+                      rememberGeneration(apply(result.text), { [target]: result.text });
+                      if (result.grounding && grounding) setGrounding({ ...grounding, references: { ...grounding.references, [target]: result.grounding.references[operation] } });
+                      else if (grounding) setGrounding({ ...grounding, references: { ...grounding.references, [target]: [] } });
+                      setGroundingReview((current) => ({ ...current, [target]: 'confirmed' }));
+                    }
+                  },
                 })}>{label}</Button>
             ))}
           </div>
@@ -765,10 +957,10 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
     if (!valid) themeInput.current?.focus();
     return valid;
   };
-  const runArticleGeneration = () => {
+  const runArticleGeneration = (search = searchOfficial) => {
     if (!validateArticleTheme()) return;
     void assistant.run({
-      input: { operation: 'article', area: draft.category_id, theme: theme.trim(), guidance, reference },
+      input: { operation: 'article', area: draft.category_id, theme: theme.trim(), guidance, reference, search },
       target: 'article', replaces: hasArticleText,
       apply: result => {
         if (!('article' in result)) return;
@@ -783,8 +975,18 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
           seo: { ...identity.seo, description: assistedSummary(summary).seo.description },
           blocks: draft.blocks.map((block, index) => ({ ...block, subtitle: blocks[index].subtitle, text: blocks[index].text })) as typeof draft.blocks,
         }, marks, blocks.map(block => block.imageSuggestion));
+        const nextGrounding = result.grounding
+          ? { ...result.grounding, disclosedReferenceIds: Array.from(new Set(Object.values(result.grounding.references).flat())) }
+          : undefined;
+        setGrounding(nextGrounding);
+        setGroundingStatus(nextGrounding ? nextGrounding.status : 'withoutResearch');
+        setGroundingReview({});
         setStep(1);
-        setGenerationNotice('Artigo preenchido. Revise os campos nas etapas do editor.');
+        setGenerationNotice(result.grounding
+          ? result.grounding.status === 'partial'
+            ? 'Artigo preenchido com pesquisa parcial. Algumas fontes não responderam. Revise o conteúdo e a fundamentação.'
+            : 'Artigo preenchido com referências oficiais recuperadas. Revise o conteúdo e a fundamentação.'
+          : 'Artigo preenchido sem pesquisa jurídica. Revise os campos e confirme as informações antes de publicar.');
         window.requestAnimationFrame(() => document.getElementById('editor-title')?.focus());
       },
     });
@@ -842,6 +1044,8 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                 updateDraft(undoEditorialGeneration(draft, generationUndo.before, generationUndo.generated));
                 setGeneratedFields(generationUndo.marks);
                 setImageSuggestions(generationUndo.images);
+                setGrounding(generationUndo.grounding);
+                setGroundingReview(generationUndo.groundingReview);
                 setGenerationUndo(undefined);
                 setGenerationNotice('Geração desfeita nos campos que não foram alterados manualmente.');
               }}>Desfazer última geração</Button>
@@ -925,9 +1129,23 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                     <AutoResizeTextarea id="assistant-guidance" maxLength={400} value={guidance} onChange={event => { assistant.cancel(); setGuidance(event.target.value); }} />
                     <Label htmlFor="assistant-reference">Material de referência em texto simples (opcional)</Label>
                     <AutoResizeTextarea id="assistant-reference" maxLength={1500} value={reference} onChange={event => { assistant.cancel(); setReference(event.target.value); }} />
+                    <label className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={searchOfficial} disabled={assistant.busy}
+                        onChange={event => { assistant.cancel(); setSearchOfficial(event.target.checked); }} />
+                      Pesquisar em fontes oficiais
+                    </label>
+                    <p className="text-xs text-muted-foreground">A pesquisa externa usa somente termos jurídicos públicos extraídos do tema. Os materiais complementares serão usados localmente.</p>
                     <Button type="button" disabled={assistant.busy || assistant.status !== 'available'}
                       onClick={generateArticle}>Gerar artigo completo</Button>
                     <EditorialAiActionFeedback assistant={assistant} target="article" />
+                    {assistant.insufficient && <Button type="button" variant="outline" size="sm"
+                      onClick={() => {
+                        if (!validateArticleTheme()) return;
+                        setSearchOfficial(false);
+                        assistant.cancel();
+                        if (hasArticleText) setPendingAssistantConfirmation('article');
+                        else runArticleGeneration(false);
+                      }}>Gerar sem pesquisa</Button>}
                   </>}
                 </div>}
                 <div className="space-y-2">
@@ -1088,10 +1306,16 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                 {assistantEnabled && <Button type="button" variant="outline" size="sm"
                   disabled={assistant.busy || assistant.status !== 'available' || assistantTheme.length < 5}
                   onClick={() => void assistant.run({
-                    input: { operation: 'faqs', area: draft.category_id, theme: assistantTheme },
+                    input: { operation: 'faqs', area: draft.category_id, theme: assistantTheme, ...(researchId ? { researchId } : {}) },
                     target: 'faqs',
                     replaces: draft.faq.some(item => Boolean(item.question.trim() || item.answer.trim())),
-                    apply: result => { if ('faq' in result) rememberGeneration({ ...draft, faq: result.faq }, faqMarks(result.faq)); },
+                    apply: result => {
+                      if ('faq' in result) {
+                        rememberGeneration({ ...draft, faq: result.faq }, faqMarks(result.faq));
+                        if (grounding) setGrounding({ ...grounding, references: { ...grounding.references, faqs: result.grounding?.references.faqs ?? [] } });
+                        setGroundingReview((current) => ({ ...current, faqs: 'confirmed' }));
+                      }
+                    },
                   })}>Gerar perguntas frequentes</Button>}
               </div>
               {assistantEnabled && <EditorialAiActionFeedback assistant={assistant} target="faqs" />}
@@ -1150,13 +1374,18 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                   <p className="mt-3 text-sm text-muted-foreground">Banner: {currentCategory.banner.alt}</p>
                 </div>
               </div>
-              <div className="rounded-md border border-border p-4">
-                <p className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">Fontes oficiais recomendadas</p>
-                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Referências pertencentes ao catálogo da área jurídica. Elas são recomendações institucionais e ainda não constituem resultado de pesquisa automatizada.</p>
-                <ul className="mt-3 grid gap-2 text-sm text-muted-foreground md:grid-cols-2">
-                  {sources.map((source) => <li key={source.id} className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />{source.label}</li>)}
-                </ul>
-              </div>
+              <EditorialGroundingPanel
+                grounding={grounding}
+                status={assistant.insufficient ? 'insufficient' : groundingStatus}
+                recommendedSources={sources}
+                reviewState={groundingReview}
+                onToggleDisclosure={(id) => setGrounding((current) => {
+                  if (!current) return current;
+                  const selected = new Set(current.disclosedReferenceIds ?? Object.values(current.references).flat());
+                  if (selected.has(id)) selected.delete(id); else selected.add(id);
+                  return { ...current, disclosedReferenceIds: Array.from(selected) };
+                })}
+              />
               <div className="rounded-md border border-primary/30 bg-primary/5 p-4 text-sm text-muted-foreground">
                 A aprovação cria uma publicação somente no ambiente local de homologação. Nenhuma alteração pública será feita no site oficial.
               </div>

@@ -7,6 +7,7 @@ import { formatEditorialHeroTitle } from '../client/src/lib/editorialHeroTitle';
 import { buildEditorialPreviewPage, editorialPreviewRobots } from '../client/src/lib/editorialPreview';
 import { LEGAL_AREA_CATALOG } from '../client/src/lib/legalCatalog';
 import type { EditorialArticleDraft } from '../client/src/lib/editorialTypes';
+import type { EditorialGrounding } from '../client/src/lib/editorialAiTypes';
 
 const root = process.cwd();
 
@@ -69,6 +70,67 @@ describe('S6-D-D — pré-visualização e renderização editorial', () => {
     assert.equal(page.sources.every((source) => source.url.startsWith('https://')), true);
     assert.equal(page.seo.title.includes('Lodi Advocacia'), true);
     assert.equal(page.seo.description.length >= 20, true);
+  });
+
+  it('exibe somente referências efetivamente selecionadas para divulgação', () => {
+    const grounding: EditorialGrounding = {
+      id: 'receipt-sintetico', status: 'partial', area: 'consumer', theme: 'Tema sintético', expiresAt: Date.now() + 60_000,
+      elapsedMs: 1200, sources: [{ source: 'fonte-sintetica', recovered: ['doc-1', 'doc-2'], limitations: ['Fonte indisponível'] }],
+      references: { identification: ['F1'], 'block-1': ['F2'] }, disclosedReferenceIds: ['F1'],
+      evidence: [
+        { id: 'F1', documentId: 'doc-1', title: 'Documento oficial 1', issuer: 'Órgão oficial', nature: 'norma', number: '1', publishedAt: '2026-01-01', validity: null, situation: null, url: 'https://www.planalto.gov.br/ccivil_03/exemplo', consultedAt: '2026-12-18', locator: 'Art. 1º', excerpt: 'Trecho oficial selecionado.' },
+        { id: 'F2', documentId: 'doc-2', title: 'Documento oficial 2', issuer: 'Órgão oficial', nature: 'orientacao', number: null, publishedAt: null, validity: null, situation: null, url: 'https://www.gov.br/mds/pt-br/exemplo', consultedAt: '2026-12-18', locator: 'Página 2', excerpt: 'Trecho não divulgado.' },
+      ],
+    };
+    const page = buildEditorialPreviewPage(completeDraft(), grounding);
+    assert.deepEqual(page.researchReferences?.map((reference) => reference.id), ['F1']);
+    assert.equal(page.sources.length, 4);
+    assert.equal(page.researchReferences?.[0].excerpt, 'Trecho oficial selecionado.');
+  });
+
+  it('agrupa trechos do mesmo documento sem misturar documentos de títulos semelhantes', () => {
+    const grounding: EditorialGrounding = {
+      id: 'receipt-grouping', status: 'complete', area: 'consumer', theme: 'Tema sintético', expiresAt: Date.now() + 60_000,
+      elapsedMs: 900, sources: [], references: { identification: ['F1', 'F2', 'F3'] },
+      disclosedReferenceIds: ['F1', 'F2', 'F3'],
+      evidence: [
+        { id: 'F1', documentId: 'doc-same', title: 'Título semelhante', issuer: 'Órgão oficial', nature: 'norma', number: '1', publishedAt: '2026-01-01', validity: null, situation: null, url: 'https://www.gov.br/orgaos/documento#art-1', consultedAt: '2026-12-18', locator: 'Art. 1º', excerpt: 'Primeiro trecho do mesmo documento.' },
+        { id: 'F2', documentId: 'doc-same', title: 'Título semelhante', issuer: 'Órgão oficial', nature: 'norma', number: '1', publishedAt: '2026-01-01', validity: null, situation: null, url: 'https://www.gov.br/orgaos/documento', consultedAt: '2026-12-18', locator: 'Art. 2º', excerpt: 'Segundo trecho do mesmo documento.' },
+        { id: 'F3', documentId: 'doc-distinct', title: 'Título semelhante', issuer: 'Órgão oficial', nature: 'norma', number: '2', publishedAt: '2026-02-01', validity: null, situation: null, url: 'https://www.gov.br/orgaos/outro-documento', consultedAt: '2026-12-18', locator: 'Art. 1º', excerpt: 'Trecho de documento distinto.' },
+      ],
+    };
+    const page = buildEditorialPreviewPage(completeDraft(), grounding);
+    assert.equal(page.researchReferences?.length, 2);
+    assert.equal(page.researchReferences?.[0].snippets.length, 2);
+    assert.deepEqual(page.researchReferences?.[0].snippets.map((snippet) => snippet.id), ['F1', 'F2']);
+    assert.equal(page.researchReferences?.[1].snippets[0].id, 'F3');
+    assert.equal(new Set(page.researchReferences?.map((reference) => reference.documentId)).size, 2);
+  });
+
+  it('mantém a seleção parcial dos trechos ao agrupar a divulgação', () => {
+    const grounding: EditorialGrounding = {
+      id: 'receipt-partial-grouping', status: 'partial', area: 'consumer', theme: 'Tema sintético', expiresAt: Date.now() + 60_000,
+      elapsedMs: 900, sources: [], references: { identification: ['F1', 'F2'] }, disclosedReferenceIds: ['F2'],
+      evidence: [
+        { id: 'F1', documentId: 'doc-same', title: 'Documento oficial', issuer: 'Órgão oficial', nature: 'norma', number: '1', publishedAt: null, validity: null, situation: null, url: 'https://www.gov.br/orgaos/documento', consultedAt: '2026-12-18', locator: 'Art. 1º', excerpt: 'Trecho não selecionado.' },
+        { id: 'F2', documentId: 'doc-same', title: 'Documento oficial', issuer: 'Órgão oficial', nature: 'norma', number: '1', publishedAt: null, validity: null, situation: null, url: 'https://www.gov.br/orgaos/documento', consultedAt: '2026-12-18', locator: 'Art. 2º', excerpt: 'Trecho selecionado.' },
+      ],
+    };
+    const page = buildEditorialPreviewPage(completeDraft(), grounding);
+    assert.equal(page.researchReferences?.length, 1);
+    assert.deepEqual(page.researchReferences?.[0].snippets.map((snippet) => snippet.id), ['F2']);
+  });
+
+  it('mantém a apresentação administrativa das referências separada do catálogo', () => {
+    const editor = fs.readFileSync(path.join(root, 'client/src/components/admin/EditorialEditor.tsx'), 'utf8');
+    const layout = fs.readFileSync(path.join(root, 'client/src/components/legal/LegalPageLayout.tsx'), 'utf8');
+    assert.match(editor, /Fundamentação jurídica/);
+    assert.match(editor, /Selecionar para divulgação/);
+    assert.match(editor, /Uma fonte oficial ficou temporariamente indisponível/);
+    assert.match(editor, /Indisponibilidade de fontes/);
+    assert.match(editor, /Limitações conhecidas da pesquisa/);
+    assert.match(layout, /Referências jurídicas/);
+    assert.match(layout, /A vinculação não substitui a revisão jurídica/);
   });
 
   it('formata títulos jurídicos conhecidos em até três linhas sem alterar o conteúdo', () => {

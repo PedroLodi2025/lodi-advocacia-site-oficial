@@ -5,15 +5,34 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { LocalAiApi } from '../scripts/editorial-ai/local-api';
-import { editorialSystemPrompt, generateEditorial, parseEditorialInput } from '../scripts/editorial-ai/editorial-generation';
+import { editorialPromptForDate, editorialReviewPromptForDate, editorialReferenceDate, generateEditorial, parseEditorialInput } from '../scripts/editorial-ai/editorial-generation';
 import { act, fireEvent, render, renderHook, waitFor, within } from '@testing-library/react';
 import { createElement } from 'react';
 import { createServer as createViteServer } from 'vite';
 import { useEditorialAssistant } from '../client/src/components/admin/EditorialAiAvailability';
 import { createInitialEditorialDraft } from '../client/src/lib/editorialEditorModel';
 import { undoEditorialGeneration } from '../client/src/lib/editorialAiDraft';
+import { research } from '../scripts/legal-research';
+import type { Documento } from '../scripts/legal-research/model';
+import { prepareGrounding, verifyEditorialClaims } from '../scripts/editorial-ai/editorial-grounding';
+import { createEditorialResearchReceipt } from '../client/src/lib/editorialResearchReceipt';
 
 const root = process.cwd();
+
+it('calcula a data de referência em São Paulo, inclusive na virada do dia', () => {
+  assert.equal(editorialReferenceDate(Date.parse('2026-12-19T02:59:59.000Z')), '2026-12-18');
+  assert.equal(editorialReferenceDate(Date.parse('2026-12-19T03:00:00.000Z')), '2026-12-19');
+  const reference = '2026-12-18';
+  assert.match(editorialPromptForDate(reference), /Hoje: 2026-12-18/);
+  assert.match(editorialPromptForDate(reference), /Publicação passada ou de hoje não comprova vigência/);
+  assert.match(editorialPromptForDate(null), /Data atual indisponível/);
+});
+
+it('orienta geração e conferência a preservar siglas sem expansão não comprovada', () => {
+  assert.match(editorialPromptForDate('2026-12-18'), /Preserve siglas como aparecem nas fontes/);
+  assert.match(editorialPromptForDate('2026-12-18'), /Só as expanda quando a própria evidência trouxer seu significado/);
+  assert.match(editorialReviewPromptForDate('2026-12-18'), /Expanda somente quando a fonte fornecer o significado/);
+});
 
 interface Harness {
   server: Server;
@@ -27,6 +46,8 @@ const createHarness = async (options: {
   slow?: boolean;
   generate?: boolean;
   completeArticle?: (body: { messages: Array<{ content: string }>; response_format: { type: string; json_schema: Record<string, unknown> } }) => object;
+  researcher?: typeof research;
+  now?: () => number;
 } = {}): Promise<Harness> => {
   let available = options.available !== false;
   let release: (() => void) | undefined;
@@ -40,7 +61,7 @@ const createHarness = async (options: {
       const content = options.generate ? JSON.stringify({ text: 'Documentos bancários em ordem' }) : 'Organize os documentos em pastas seguras e mantenha os comprovantes atualizados.';
       if (options.generate) {
         const body = JSON.parse(String(init?.body));
-        assert.equal(body.messages[0].content, editorialSystemPrompt);
+        assert.match(body.messages[0].content, /America\/Sao_Paulo/);
         assert.equal(body.response_format.type, 'json_object');
       }
       return { ok: true, status: 200, json: async () => ({ choices: [{ finish_reason: 'stop', message: { content } }] }) } as Response;
@@ -61,6 +82,8 @@ const createHarness = async (options: {
     modelId: 'synthetic-model',
     verifyAdminToken: async (token) => token === 'valid-admin-token-1234567890',
     fetchImpl,
+    researcher: options.researcher,
+    now: options.now,
     tokenFactory: () => 'session-token-synthetic',
     requestTimeoutMs: options.completeArticle ? 1000 : 40,
   });
@@ -144,6 +167,7 @@ it('valida o tema no editor preenchido antes do modal e novamente ao confirmar',
       fireEvent.change(view.getByLabelText(/^Título/), { target: { value: 'Artigo que já estava preenchido' } });
       fireEvent.click(view.getByRole('button', { name: 'Criar com assistente' }));
       const theme = view.getByLabelText(/Tema ou título pretendido/);
+      assert.equal((view.getByRole('checkbox', { name: 'Pesquisar em fontes oficiais' }) as HTMLInputElement).checked, true);
       const generate = view.getByRole('button', { name: 'Gerar artigo completo' }) as HTMLButtonElement;
       await waitFor(() => assert.equal(generate.disabled, false));
       const validationMessage = 'Informe o tema ou título do artigo para continuar.';
@@ -176,7 +200,7 @@ it('valida o tema no editor preenchido antes do modal e novamente ao confirmar',
       fireEvent.click(generate);
       fireEvent.click(within(modal()).getByRole('button', { name: 'Substituir conteúdo' }));
       await waitFor(() => assert.deepEqual(requests, [{
-        operation: 'article', area: 'banking', theme: validTheme, guidance: '', reference: '',
+        operation: 'article', area: 'banking', theme: validTheme, guidance: '', reference: '', search: true,
       }]));
       assert.ok(view.getByDisplayValue('Artigo que já estava preenchido'));
 
@@ -260,7 +284,7 @@ it('exige esquema por etapa e só entrega o artigo após validar a última respo
       const response = await fetch(harness.baseUrl + '/api/editorial-ai/generate', {
         method: 'POST',
         headers: originHeaders(harness.baseUrl, { Cookie: cookie, 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ operation: 'article', area: 'labor', theme: 'Assédio moral no ambiente de trabalho' }),
+        body: JSON.stringify({ operation: 'article', area: 'labor', theme: 'Assédio moral no ambiente de trabalho', search: false }),
       });
       const result = await response.json();
       assert.deepEqual(steps, variant === 'extra' ? expected.slice(0, 1) : expected);
@@ -272,6 +296,293 @@ it('exige esquema por etapa e só entrega o artigo após validar a última respo
         assert.equal(Object.hasOwn(result, 'article'), false);
       }
     }
+  } finally { await harness.close(); }
+});
+
+const legalFixture: Documento = {
+  id: 'norma-ficticia', orgao: 'Órgão de teste', titulo: 'Norma sintética sobre assédio moral', natureza: 'norma',
+  numero: '99', publicadoEm: '2026-01-01', vigencia: null, situacao: null, url: 'https://www.planalto.gov.br/ccivil_03/exemplo',
+  consultadoEm: '2026-12-18', trechos: [{ localizador: 'Art. 1º', texto: 'Para este cenário fictício, a análise do assédio moral no ambiente de trabalho considera as circunstâncias e os registros disponíveis.' }],
+};
+
+it('prefere a alteração expressa mais recente e conserva a origem dos trechos', async () => {
+  const original = { ...legalFixture, titulo: 'Instrução Normativa nº 1, de janeiro de 2026', numero: '1' };
+  const amended = { ...original, id: 'alteracao', numero: '2', titulo: 'Instrução Normativa nº 2', publicadoEm: '2026-02-01',
+    trechos: [{ localizador: 'Art. 1º', texto: 'Altera a Instrução Normativa nº 1, de janeiro de 2026, sobre os procedimentos de análise de assédio moral e preservação dos registros pertinentes.' }] };
+  const theme = 'Assédio moral';
+  const recovered = await research(theme, { adapters: [{ id: 'synthetic', search: async () => ({ documents: [original, amended], limitations: [] }) }] });
+  const grounding = prepareGrounding({ operation: 'article', area: 'labor', theme }, recovered, Date.now());
+  assert.ok(grounding);
+  assert.equal(grounding.status, 'complete');
+  assert.ok(grounding.evidence.every(item => item.documentId === amended.id));
+});
+
+it('prepara recibo local por revisão sem tema privado nem textos editados', async () => {
+  const theme = 'Assédio moral — tema privado fictício';
+  const recovered = await research(theme, { adapters: [{ id: 'synthetic', search: async () => ({ documents: [legalFixture], limitations: [] }) }] });
+  const grounding = prepareGrounding({ operation: 'article', area: 'labor', theme }, recovered, Date.now());
+  assert.ok(grounding);
+  const draft = { ...createInitialEditorialDraft(), title: 'Título gerado', summary: 'Resumo editado manualmente', revision: 3 };
+  const receipt = await createEditorialResearchReceipt('admin-sintetico', 'draft-sintetico', draft, grounding,
+    { title: draft.title, summary: 'Resumo antigo' }, { summary: 'needs-review' });
+  assert.equal(receipt.revision, 3);
+  assert.equal(Object.hasOwn(receipt.grounding, 'theme'), false);
+  assert.equal(receipt.grounding.evidence[0].url, legalFixture.url);
+  assert.deepEqual(Object.keys(receipt.generatedFieldHashes), ['title']);
+  assert.equal(receipt.reviewState.summary, 'needs-review');
+  assert.match(receipt.generatedFieldHashes.title, /^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(receipt), /tema privado fictício|Resumo editado manualmente|Título gerado/);
+});
+
+it('preserva no recibo todos os trechos, vínculos, seleção de divulgação e revisão', async () => {
+  const theme = 'Assédio moral — tema sintético';
+  const recovered = await research(theme, { adapters: [{ id: 'synthetic', search: async () => ({ documents: [legalFixture], limitations: [] }) }] });
+  const base = prepareGrounding({ operation: 'article', area: 'labor', theme }, recovered, Date.now());
+  assert.ok(base);
+  const first = base.evidence[0];
+  const grounding = {
+    ...base,
+    evidence: [first, { ...first, id: 'F2', locator: 'Art. 2º', excerpt: 'Segundo trecho do mesmo documento.' }],
+    references: { identification: ['F1', 'F2'] },
+    disclosedReferenceIds: ['F2'],
+  };
+  const draft = { ...createInitialEditorialDraft(), title: 'Título sintético', revision: 4 };
+  const receipt = await createEditorialResearchReceipt('admin-sintetico', 'draft-completo', draft, grounding,
+    { title: draft.title }, { title: 'needs-review' });
+  assert.equal(receipt.grounding.evidence.length, 2);
+  assert.deepEqual(receipt.grounding.references.identification, ['F1', 'F2']);
+  assert.deepEqual(receipt.grounding.disclosedReferenceIds, ['F2']);
+  assert.equal(receipt.reviewState.title, 'needs-review');
+  assert.equal(receipt.grounding.evidence[1].locator, 'Art. 2º');
+});
+
+it('confere afirmações contra evidências e sinaliza contexto específico ou conferência inconclusiva', async () => {
+  const theme = 'Desligamento voluntário do Bolsa Família durante análise do BPC';
+  const grounding = {
+    id: 'bpc-review', status: 'complete' as const, area: 'previdenciario' as const, theme, expiresAt: Date.now() + 60_000,
+    elapsedMs: 10, sources: [], references: {}, evidence: [{
+      id: 'F1', documentId: 'bpc-synthetic', title: 'Orientação sintética sobre desligamento voluntário', issuer: 'MDS',
+      nature: 'orientacao', number: null, publishedAt: null, validity: null, situation: null,
+      url: legalFixture.url, consultedAt: '2026-12-18', locator: 'Seção 2',
+      excerpt: 'Durante a análise do BPC, a família pode solicitar desligamento voluntário do Bolsa Família. A orientação se aplica a esse procedimento e não significa concessão automática do BPC.',
+    }],
+  };
+  grounding.references = { identification: ['F1'], 'block-1': ['F1'], faqs: ['F1'] };
+  let instruction = '';
+  const warnings = await verifyEditorialClaims(async (prompt, data, _tokens, schema) => {
+    instruction = prompt;
+    assert.equal(schema?.name, 'editorial_claim_review');
+    assert.match(JSON.stringify(data), /não significa concessão automática/);
+    return { warnings: ['A orientação vale para o procedimento de desligamento voluntário; não generalize para todas as famílias.'] };
+  }, {
+    title: 'Bolsa Família durante o pedido de BPC', summary: 'Informação preliminar.',
+    blocks: [{ subtitle: 'Procedimento', text: 'A família pode solicitar o desligamento voluntário durante essa análise.' }],
+    faq: [{ question: 'O BPC é concedido automaticamente?', answer: 'Não. O desligamento não significa concessão automática do benefício.' }],
+  }, grounding);
+  assert.match(instruction, /regra específica apresentada como geral/);
+  assert.equal(warnings.coverage.status, 'complete');
+  assert.equal(warnings.coverage.reviewedParts, 3);
+  assert.equal(warnings.warnings.length, 3);
+  const inconclusive = await verifyEditorialClaims(async () => { throw new Error('falha técnica local'); }, {
+    title: 'Tema', summary: 'Resumo', blocks: [], faq: [],
+  }, grounding);
+  assert.equal(inconclusive.coverage.status, 'unavailable');
+  assert.match(inconclusive.warnings[0], /não pôde ser concluída/);
+});
+
+it('confere artigo extenso em cinco partes e informa a parte que falhou sem perder as demais', async () => {
+  const recovered = await research('Assédio moral no ambiente de trabalho', { adapters: [{ id: 'synthetic', search: async () => ({ documents: [legalFixture], limitations: [] }) }] });
+  const grounding = prepareGrounding({ operation: 'article', area: 'labor', theme: 'Assédio moral no ambiente de trabalho' }, recovered, Date.now());
+  assert.ok(grounding);
+  grounding.references = Object.fromEntries(['identification', 'block-1', 'block-2', 'block-3', 'faqs'].map(key => [key, ['F1']]));
+  const article = {
+    title: 'Assédio moral no ambiente de trabalho', summary: 'Resumo contextual. '.repeat(8),
+    blocks: [1, 2, 3].map(index => ({ subtitle: `Bloco ${index}`, text: 'Registro documental e análise individual. '.repeat(6) })),
+    faq: [1, 2, 3, 4].map(index => ({ question: `Pergunta ${index}?`, answer: 'Resposta com contexto específico e sem promessa de resultado.' })),
+  };
+  const calls: string[] = [];
+  const complete: Parameters<typeof verifyEditorialClaims>[0] = async (_prompt, data) => {
+    const label = (data as { parte: string }).parte;
+    calls.push(label);
+    if (label === 'Bloco 2') throw new Error('Falha simulada');
+    return { warnings: [] };
+  };
+  const result = await verifyEditorialClaims(complete, article, grounding);
+  assert.deepEqual(calls, ['Título e resumo', 'Bloco 1', 'Bloco 2', 'Bloco 3', 'Perguntas frequentes']);
+  assert.equal(result.coverage.status, 'partial');
+  assert.equal(result.coverage.reviewedParts, 4);
+  assert.equal(result.coverage.totalParts, 5);
+  assert.ok(result.coverage.maxContextBytes <= 4096);
+  assert.match(result.warnings.join(' '), /Bloco 2/);
+});
+
+it('fornece comparações corretas para datas anteriores, iguais e posteriores à referência', async () => {
+  const grounding = {
+    id: 'temporal-test', status: 'complete' as const, area: 'labor' as const, theme: 'Tema temporal', expiresAt: Date.now() + 60_000,
+    elapsedMs: 0, sources: [], references: { identification: ['F1'] }, evidence: [{
+      id: 'F1', documentId: 'doc-date', title: 'Ato sintético', issuer: 'Fonte de teste', nature: 'norma', number: '1',
+      publishedAt: '2026-12-17', validity: null, situation: null, url: legalFixture.url, consultedAt: '2026-12-18',
+      locator: 'Art. 1º', excerpt: 'Datas relevantes: 2026-12-17, 2026-12-18 e 2026-12-19. Publicação não prova vigência.',
+    }],
+  };
+  let comparison: Record<string, string> | undefined;
+  const result = await verifyEditorialClaims(async (_instruction, data) => {
+    comparison = (data as { comparacao_datas?: Record<string, string> }).comparacao_datas;
+    return { warnings: [] };
+  }, { title: 'Datas 17/12/2026, 18/12/2026 e 19/12/2026', summary: 'Resumo', blocks: [], faq: [] }, grounding, '2026-12-18');
+  assert.deepEqual(comparison, { '2026-12-17': 'anterior', '2026-12-18': 'igual', '2026-12-19': 'posterior' });
+  assert.equal(result.coverage.referenceDate, '2026-12-18');
+});
+
+it('leva a condição já presente no resumo para a revisão do bloco e alerta quando ela é omitida', async () => {
+  const grounding = {
+    id: 'condition-review', status: 'complete' as const, area: 'previdenciario' as const, theme: 'PBF e BPC', expiresAt: Date.now() + 60_000,
+    elapsedMs: 0, sources: [], references: { identification: ['F1'], 'block-1': ['F1'], 'block-2': ['F1'], 'block-3': ['F1'], faqs: ['F1'] }, evidence: [{
+      id: 'F1', documentId: 'pbf-doc', title: 'Orientação sobre PBF e BPC', issuer: 'Fonte oficial', nature: 'orientacao', number: null,
+      publishedAt: null, validity: null, situation: null, url: legalFixture.url, consultedAt: '2026-12-18', locator: 'Seção 1',
+      excerpt: 'O desligamento voluntário do PBF durante a análise do BPC é uma possibilidade do procedimento descrito nesta orientação.',
+    }],
+  };
+  const article = {
+    title: 'PBF durante a análise do BPC', summary: 'A possibilidade vale somente durante o procedimento de análise do benefício.',
+    blocks: [{ subtitle: 'Contexto', text: 'O desligamento voluntário do PBF pode ser solicitado durante a análise do BPC.' }], faq: [],
+  };
+  let reviewedData: Record<string, unknown> | undefined;
+  const present = await verifyEditorialClaims(async (_prompt, data) => {
+    reviewedData = data as Record<string, unknown>;
+    return { warnings: [] };
+  }, article, grounding, '2026-12-18');
+  assert.equal(reviewedData?.resumo_artigo, article.summary);
+  assert.ok(present.warnings.every(warning => !warning.includes('não aparece')));
+  const omittedArticle = { ...article, summary: 'O PBF pode ser encerrado em qualquer situação.' };
+  const omitted = await verifyEditorialClaims(async (_prompt, data) => {
+    assert.equal((data as Record<string, unknown>).resumo_artigo, omittedArticle.summary);
+    return { warnings: ['A condição de validade limitada ao procedimento de análise não aparece nesta parte do artigo.'] };
+  }, omittedArticle, grounding, '2026-12-18');
+  assert.match(omitted.warnings[0], /condição de validade limitada/);
+});
+
+it('pesquisa somente o tema, transmite evidências dentro do contexto, valida referências e reutiliza a pesquisa por sessão', async () => {
+  const themes: string[] = [];
+  let completions = 0;
+  let invented = false;
+  let inventedAct = false;
+  let inventedDate = false;
+  let clock = Date.now();
+  const theme = 'Assédio moral no ambiente de trabalho';
+  const researcher: typeof research = async (topic, options) => {
+    themes.push(topic);
+    return research(topic, { ...options, adapters: [
+      { id: 'synthetic', search: async () => ({ documents: [legalFixture], limitations: [] }) },
+      { id: 'unavailable', search: async () => ({ documents: [], limitations: ['HTTP 503'] }) },
+    ] });
+  };
+  const harness = await createHarness({ researcher, now: () => clock, completeArticle: ({ messages, response_format }) => {
+    completions++;
+    const name = response_format.json_schema.name;
+    if (name === 'editorial_claim_review') return { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ warnings: [] }) } }] };
+    const user = messages[1].content;
+    assert.match(user, /"id":"F1"/);
+    assert.match(user, /circunstâncias e os registros/);
+    assert.doesNotMatch(user, /https:\/\/www.planalto/);
+    assert.ok(Buffer.byteLength(messages[0].content + user) + 800 + 192 <= 4096);
+    const content = name === 'editorial_identification' ? { title: 'Assédio moral no trabalho', summary: 'A análise considera as circunstâncias e os registros disponíveis.' }
+      : name === 'editorial_block' ? { subtitle: 'Registros', text: 'A situação deve ser analisada segundo as circunstâncias e os registros disponíveis.', imageSuggestion: 'Mesa com documentos' }
+      : name === 'editorial_faq' ? { faq: Array.from({ length: 4 }, (_, i) => ({ question: `Pergunta ${i + 1}?`, answer: 'A análise considera as circunstâncias e registros.' })) }
+      : { text: 'A análise considera as circunstâncias.' };
+    return { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ ...content,
+      ...(inventedAct ? { title: 'Lei nº 99999' } : {}), ...(inventedDate ? { title: 'Alteração de 12 de dezembro de 2026' } : {}),
+      references: [invented ? 'F999' : 'F1'] }) } }] };
+  } });
+  try {
+    const cookie = await createSession(harness);
+    const post = (body: object, accept = 'application/json') => fetch(harness.baseUrl + '/api/editorial-ai/generate', {
+      method: 'POST', headers: originHeaders(harness.baseUrl, { Cookie: cookie, 'Content-Type': 'application/json', Accept: accept }), body: JSON.stringify(body),
+    });
+    const response = await post({ operation: 'article', area: 'labor', theme, guidance: 'Orientação privada', reference: 'Material secreto' }, 'application/x-ndjson');
+    const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(events.slice(0, -1).map(event => event.phase), ['researching', 'selecting', 'generating', 'preparing']);
+    const result = events.at(-1);
+    assert.equal(result.status, 200);
+    assert.deepEqual(themes, [theme]);
+    assert.equal(completions, 10);
+    assert.equal(result.body.grounding.reviewCoverage.reviewedParts, 5);
+    assert.equal(result.body.grounding.status, 'partial');
+    assert.equal(result.body.grounding.evidence[0].url, legalFixture.url);
+    assert.deepEqual(Object.keys(result.body.grounding.references), ['identification', 'block-1', 'block-2', 'block-3', 'faqs']);
+    assert.equal(result.body.article.blocks.length, 3);
+    const id = result.body.grounding.id;
+    const individual = { operation: 'suggest', field: 'summary', area: 'labor', theme, context: '', current: '', researchId: id };
+    assert.equal((await post(individual)).status, 200);
+    assert.equal((await post({ ...individual, area: 'family' })).status, 409);
+    assert.equal((await post({ ...individual, researchId: 'a'.repeat(32) })).status, 409);
+    invented = true;
+    assert.equal((await post({ operation: 'article', area: 'labor', theme })).status, 502);
+    assert.equal(completions, 12);
+    invented = false;
+    inventedAct = true;
+    clock += 61_000;
+    assert.equal((await post({ operation: 'article', area: 'labor', theme })).status, 502);
+    assert.equal(completions, 13);
+    inventedAct = false;
+    inventedDate = true;
+    assert.equal((await post({ operation: 'article', area: 'labor', theme })).status, 502);
+    assert.equal(completions, 14);
+  } finally { await harness.close(); }
+});
+
+it('interrompe pesquisa insuficiente antes da inferência e permite geração explicitamente sem pesquisa', async () => {
+  let calls = 0;
+  const researcher: typeof research = async (topic, options) => {
+    calls++;
+    return research(topic, { ...options, adapters: [] });
+  };
+  const harness = await createHarness({ researcher, completeArticle: ({ response_format }) => {
+    const name = response_format.json_schema.name;
+    const content = name === 'editorial_identification' ? { title: 'Assédio moral', summary: 'Texto genérico sujeito à revisão humana.' }
+      : name === 'editorial_block' ? { subtitle: 'Orientação', text: 'Texto genérico sujeito à revisão humana.', imageSuggestion: 'Mesa de escritório' }
+      : { faq: Array.from({ length: 4 }, (_, i) => ({ question: `Pergunta ${i + 1}?`, answer: 'Analise o caso concreto.' })) };
+    return { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(content) } }] };
+  } });
+  try {
+    const cookie = await createSession(harness);
+    const post = (search?: boolean) => fetch(harness.baseUrl + '/api/editorial-ai/generate', {
+      method: 'POST', headers: originHeaders(harness.baseUrl, { Cookie: cookie, 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ operation: 'article', area: 'labor', theme: 'Assédio moral', search }),
+    });
+    const insufficient = await post();
+    assert.equal(insufficient.status, 422);
+    assert.equal((await insufficient.json()).reason, 'insufficient-research');
+    const off = await post(false);
+    assert.equal(off.status, 200);
+    assert.equal(Object.hasOwn(await off.json(), 'grounding'), false);
+    assert.equal(calls, 1);
+  } finally { await harness.close(); }
+});
+
+it('cancela a recuperação quando o cliente desconecta, sem iniciar inferência', async () => {
+  let began!: () => void;
+  let stopped!: () => void;
+  const started = new Promise<void>(resolve => { began = resolve; });
+  const cancelled = new Promise<void>(resolve => { stopped = resolve; });
+  const researcher: typeof research = async (_theme, options) => {
+    began();
+    await new Promise<void>(resolve => options!.signal!.addEventListener('abort', () => { stopped(); resolve(); }, { once: true }));
+    throw new Error('Abortado');
+  };
+  const harness = await createHarness({ researcher, completeArticle: () => assert.fail('Não deve inferir') });
+  try {
+    const cookie = await createSession(harness);
+    const controller = new AbortController();
+    const pending = fetch(harness.baseUrl + '/api/editorial-ai/generate', {
+      method: 'POST', headers: originHeaders(harness.baseUrl, { Cookie: cookie, 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ operation: 'article', area: 'labor', theme: 'Assédio moral' }), signal: controller.signal,
+    });
+    const rejected = assert.rejects(pending, /abort/i);
+    await started;
+    controller.abort();
+    await rejected;
+    await cancelled;
   } finally { await harness.close(); }
 });
 
@@ -341,6 +652,39 @@ it('apresenta mensagens contextuais para falhas de geração sem detalhes técni
       }));
       assert.deepEqual(hook.result.current.notice, { title, description });
     }
+  } finally { hook.unmount(); }
+});
+
+it('exibe fases reais do fluxo e insuficiência sem aplicar conteúdo', async (t) => {
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const encode = (event: object) => new TextEncoder().encode(JSON.stringify(event) + '\n');
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.endsWith('/status')) return Response.json({ available: true });
+    return new Response(new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } }),
+      { headers: { 'Content-Type': 'application/x-ndjson' } });
+  });
+  const snapshot = { title: 'Conteúdo anterior' };
+  const hook = renderHook(() => useEditorialAssistant(snapshot, 'draft-1', 1, true));
+  try {
+    let pending!: Promise<void>;
+    act(() => { pending = hook.result.current.run({
+      input: { operation: 'article', area: 'labor', theme: 'Assédio moral' },
+      target: 'article', replaces: true, apply: () => assert.fail('Não deve substituir conteúdo'),
+    }); });
+    await waitFor(() => assert.ok(stream));
+    for (const phase of ['researching', 'selecting']) {
+      await act(async () => { stream.enqueue(encode({ type: 'progress', phase })); });
+      await waitFor(() => assert.equal(hook.result.current.phase, phase));
+    }
+    await act(async () => {
+      stream.enqueue(encode({ type: 'result', status: 422, body: { reason: 'insufficient-research' } }));
+      stream.close();
+      await pending;
+    });
+    assert.equal(hook.result.current.insufficient, true);
+    assert.equal(hook.result.current.notice?.title, 'Fundamentação insuficiente');
+    assert.equal(hook.result.current.busy, false);
+    assert.equal(snapshot.title, 'Conteúdo anterior');
   } finally { hook.unmount(); }
 });
 

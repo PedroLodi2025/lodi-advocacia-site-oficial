@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlertCircle, Circle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { auth } from '@/lib/firebase';
-import type { EditorialAiInput, EditorialAiResult } from '@/lib/editorialAiTypes';
+import type { EditorialAiInput, EditorialAiResult, EditorialResearchPhase } from '@/lib/editorialAiTypes';
 
 type Suggestion = { input: EditorialAiInput; apply: (value: EditorialAiResult) => void; replaces: boolean; target?: string };
 const messages = {
@@ -16,12 +16,20 @@ const notices = {
   timeout: { title: 'Tempo excedido', description: 'A geração ultrapassou o tempo previsto. Seus dados foram preservados.' },
   incomplete: { title: 'Resposta incompleta', description: 'Não foi possível concluir a geração. O assistente não conseguiu produzir um artigo completo. Seus dados foram preservados. Tente novamente.' },
   unexpected: { title: 'Falha na geração', description: 'Não foi possível gerar o conteúdo neste momento. Seus dados foram preservados.' },
+  insufficient: { title: 'Fundamentação insuficiente', description: 'A pesquisa não encontrou evidências oficiais suficientes. Altere o tema ou opte pela geração sem pesquisa, que exigirá revisão jurídica.' },
+  expired: { title: 'Pesquisa expirada', description: 'Realize uma nova geração com pesquisa para atualizar as referências deste artigo.' },
+};
+const progressLabels: Record<EditorialResearchPhase, string> = {
+  researching: 'Pesquisando fontes oficiais.',
+  selecting: 'Selecionando referências.',
+  generating: 'Gerando conteúdo.',
+  preparing: 'Preparando artigo para revisão.',
 };
 
 async function assistantRequest(path: string, signal: AbortSignal, body?: object): Promise<Response> {
   const send = () => fetch('/api/editorial-ai/' + path, {
     signal, credentials: 'same-origin', method: body ? 'POST' : 'GET',
-    ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    ...(body ? { headers: { 'Content-Type': 'application/json', ...(path === 'generate' ? { Accept: 'application/x-ndjson' } : {}) }, body: JSON.stringify(body) } : {}),
   });
   const response = await send();
   if (response.status !== 401) return response;
@@ -33,6 +41,28 @@ async function assistantRequest(path: string, signal: AbortSignal, body?: object
     body: JSON.stringify({ idToken, refreshToken: user.refreshToken }),
   });
   return session.ok ? send() : response;
+}
+
+async function readGeneration(response: Response, onProgress: (phase: EditorialResearchPhase) => void) {
+  if (!response.headers.get('Content-Type')?.includes('application/x-ndjson') || !response.body) {
+    return { status: response.status, result: await response.json().catch(() => undefined) };
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error('Resposta interrompida.');
+      pending += value;
+      const lines = pending.split('\n');
+      pending = lines.pop()!;
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.type === 'progress' && Object.hasOwn(progressLabels, event.phase)) onProgress(event.phase);
+        if (event.type === 'result') return { status: event.status as number, result: event.body };
+      }
+    }
+  } finally { await reader.cancel().catch(() => {}); }
 }
 
 interface EditorialConfirmationModalProps {
@@ -78,6 +108,8 @@ export function EditorialConfirmationModal({ open, title, description, confirmLa
 export function useEditorialAssistant(snapshot: object, draftId: string | undefined, step: number, enabled: boolean) {
   const [status, setStatus] = useState<keyof typeof messages>('starting');
   const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<EditorialResearchPhase>();
+  const [insufficient, setInsufficient] = useState(false);
   const [notice, setNotice] = useState<{ title: string; description: string }>();
   const [target, setTarget] = useState<string>();
   const [review, setReview] = useState<{ job: Suggestion; result: EditorialAiResult }>();
@@ -86,6 +118,8 @@ export function useEditorialAssistant(snapshot: object, draftId: string | undefi
     request.current?.abort();
     request.current = undefined;
     setBusy(false);
+    setPhase(undefined);
+    setInsufficient(false);
     setReview(undefined);
     setNotice(undefined);
     setTarget(undefined);
@@ -119,26 +153,33 @@ export function useEditorialAssistant(snapshot: object, draftId: string | undefi
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
+    setPhase(undefined);
+    setInsufficient(false);
     setTarget(job?.target ?? 'diagnostic');
     setReview(undefined);
     setNotice(undefined);
     let generationSignal: AbortSignal | undefined;
     try {
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(job?.input.operation === 'article' ? 130_000 : 70_000)]);
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(job?.input.operation === 'article' ? 155_000 : 70_000)]);
       generationSignal = signal;
       const response = await assistantRequest(job ? 'generate' : 'diagnostic', signal, job?.input ?? {});
       if (controller.signal.aborted) return;
-      if (!response.ok) {
-        const message = response.status === 400 ? notices.theme
-          : response.status === 429 ? { title: 'Assistente ocupado', description: 'A geração está em andamento. Aguarde antes de tentar novamente.' }
-          : response.status === 502 ? notices.incomplete
-          : response.status === 504 ? notices.timeout
-          : response.status === 422 ? notices.unexpected : notices.unavailable;
+      const { status: code, result } = await readGeneration(response, value => {
+        if (!controller.signal.aborted) setPhase(value);
+      });
+      if (controller.signal.aborted) return;
+      if (code >= 400) {
+        const noEvidence = result?.reason === 'insufficient-research';
+        setInsufficient(noEvidence);
+        const message = noEvidence ? notices.insufficient : result?.reason === 'expired-research' ? notices.expired
+          : code === 400 ? notices.theme
+          : code === 429 ? { title: 'Assistente ocupado', description: 'A geração está em andamento. Aguarde antes de tentar novamente.' }
+          : code === 502 ? notices.incomplete
+          : code === 504 ? notices.timeout
+          : code === 422 ? notices.unexpected : notices.unavailable;
         setNotice(message);
         return;
       }
-      const result = await response.json();
-      if (controller.signal.aborted) return;
       if (job?.input.operation === 'article') {
         if (result?.article) job.apply(result);
         else setNotice(notices.incomplete);
@@ -156,7 +197,7 @@ export function useEditorialAssistant(snapshot: object, draftId: string | undefi
     }
   };
 
-  return { status, busy, notice, target, review, run, cancel };
+  return { status, busy, phase, insufficient, notice, target, review, run, cancel };
 }
 
 export function EditorialAiAvailability({ assistant }: { assistant: ReturnType<typeof useEditorialAssistant> }) {
@@ -184,7 +225,7 @@ export function EditorialAiActionFeedback({ assistant, target }: { assistant: Re
     <>
     <div className="space-y-2 text-sm text-muted-foreground">
       {busy && <div className="flex flex-wrap items-center gap-2">
-        <p role="status">{target === 'diagnostic' ? 'Testando assistente.' : 'Gerando conteúdo.'}</p>
+        <p role="status">{target === 'diagnostic' ? 'Testando assistente.' : assistant.phase ? progressLabels[assistant.phase] : 'Preparando solicitação.'}</p>
         <Button type="button" variant="ghost" size="sm" onClick={cancel}>Cancelar</Button>
       </div>}
       {notice && <div role="alert" className="flex items-start gap-2 rounded-md border border-primary/30 bg-primary/5 p-3 text-sm text-muted-foreground">

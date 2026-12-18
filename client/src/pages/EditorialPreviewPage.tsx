@@ -11,11 +11,14 @@ import { hydrateEditorialDraft } from '@/lib/editorialEditorModel';
 import { resolveEditorialDraftMedia } from '@/lib/editorialMedia';
 import type { LegalPageModel } from '@/lib/legalPages';
 import { useToast } from '@/hooks/use-toast';
+import { useAuth } from '@/hooks/useAuth';
+import { getEditorialResearchReceipt } from '@/lib/editorialResearchReceipt';
 
 const EditorialPreviewPage = () => {
   const [, params] = useRoute('/admin/editorial/preview/:id');
   const [, navigate] = useLocation();
   const { toast } = useToast();
+  const { user } = useAuth();
   const [page, setPage] = useState<LegalPageModel | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -42,7 +45,10 @@ const EditorialPreviewPage = () => {
           return;
         }
         revokePreview = resolved.revoke;
-        setPage(buildEditorialPreviewPage(resolved.draft));
+        const receipt = user?.id
+          ? await getEditorialResearchReceipt(user.id, params.id, resolved.draft.revision).catch(() => null)
+          : null;
+        setPage(buildEditorialPreviewPage(resolved.draft, receipt?.grounding));
       })
       .catch((error) => {
         if (!mounted) return;
@@ -57,7 +63,7 @@ const EditorialPreviewPage = () => {
       mounted = false;
       revokePreview();
     };
-  }, [navigate, params?.id, toast]);
+  }, [navigate, params?.id, toast, user?.id]);
 
   if (isLoading) {
     return (

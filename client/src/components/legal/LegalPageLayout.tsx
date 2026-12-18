@@ -220,6 +220,32 @@ const LegalPageLayout = ({ page }: LegalPageLayoutProps) => {
             </ul>
           </section>
 
+          {page.researchReferences?.length ? (
+            <section className="legal-page__sources legal-page__research-references" aria-labelledby="legal-research-title">
+              <h2 id="legal-research-title">Referências jurídicas</h2>
+              <p className="legal-page__research-note">Fontes efetivamente vinculadas ao conteúdo durante a pesquisa. A vinculação não substitui a revisão jurídica do artigo.</p>
+              <ul>
+                {page.researchReferences.map((reference) => (
+                  <li key={reference.id}>
+                    <details>
+                      <summary className="legal-page__source">
+                        <span className="legal-page__source-icon"><SourceIcon kind={reference.kind} /></span>
+                        <span>{reference.label}<small>{reference.metadata}</small></span>
+                        <ExternalLink aria-hidden="true" size={15} strokeWidth={1.8} />
+                      </summary>
+                      <div className="legal-page__research-snippets">
+                        {reference.snippets.map((snippet) => (
+                          <p className="legal-page__research-excerpt" key={snippet.id}>{snippet.locator}: {snippet.excerpt}</p>
+                        ))}
+                      </div>
+                      <a href={reference.url} target="_blank" rel="noreferrer">Abrir documento oficial</a>
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
           <section className="legal-page__contact" id="atendimento" aria-labelledby="legal-contact-title">
             <div className="legal-page__contact-inner">
               <div>
