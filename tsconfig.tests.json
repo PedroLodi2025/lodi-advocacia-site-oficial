@@ -1,13 +1,26 @@
 {
   "extends": "./tsconfig.json",
-  "include": ["tests/**/*", "vite.config.ts", "tailwind.config.ts"],
-  "exclude": ["node_modules", "dist"],
+  "include": [
+    "tests/**/*",
+    "vite.config.ts",
+    "tailwind.config.ts",
+    "functions/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist"
+  ],
   "compilerOptions": {
     "incremental": false,
     "target": "ES2022",
-    "types": ["node", "vite/client"],
+    "types": [
+      "node",
+      "vite/client"
+    ],
     "paths": {
-      "@/*": ["./client/src/*"]
+      "@/*": [
+        "./client/src/*"
+      ]
     }
   }
 }

@@ -134,7 +134,7 @@ describe('S6-D-C — editor editorial manual', () => {
     await updateEditorialDraft(id, revision, store);
     const updatedPublication = await publishEditorialDraft(id, 'admin-local', store);
     assert.equal(updatedPublication.publication_version, 2);
-    await assert.rejects(() => deleteEditorialDraft(id, store), /publicação local/);
+    await assert.rejects(() => deleteEditorialDraft(id, store), /publicação/);
   });
 
   it('recupera texto alternativo do catálogo ao reabrir rascunho legado incompleto', () => {
@@ -198,7 +198,7 @@ describe('S6-D-C — editor editorial manual', () => {
     assert.match(flag, /VITE_EDITORIAL_PANEL_ENABLED/);
     assert.match(flag, /=== 'true'/);
     assert.match(flag, /VITE_EDITORIAL_DRAFTS_MODE/);
-    assert.match(firebase, /VITE_EDITORIAL_DRAFTS_MODE/);
+    assert.match(firebase, /EDITORIAL_DRAFTS_MODE/);
     assert.match(firebase, /connectAuthEmulator/);
     assert.match(firebase, /connectFirestoreEmulator/);
     assert.match(panel, /EDITORIAL_PANEL_ENABLED/);
@@ -220,6 +220,9 @@ describe('S6-D-C — editor editorial manual', () => {
     assert.match(editor, /Não poderá ser desfeita|não poderá ser desfeita/);
     assert.match(editor, /deleteEditorialDraft/);
     assert.match(editor, /publishEditorialDraft/);
+    assert.match(editor, /archiveEditorialPublication/);
+    assert.match(editor, /Arquivar artigo/);
+    assert.match(editor, /Firebase de produção/);
     assert.match(editor, /Nenhuma alteração pública/);
     assert.match(editor, /Lodi Editorial — Agente Editorial Jurídico/);
     assert.match(editor, /prepareEditorialImage/);
@@ -233,7 +236,7 @@ describe('S6-D-C — editor editorial manual', () => {
     assert.match(media, /EDITORIAL_WATERMARK_SOURCE/);
     assert.doesNotMatch(media, /btoa|data:image/);
     assert.doesNotMatch(editor, /Gemma|Qwen|Bionic|llama\.cpp/);
-    assert.match(editor, /assistantEnabled = import\.meta\.env\.DEV && EDITORIAL_DRAFTS_MODE === 'emulator'/);
+    assert.match(editor, /assistantEnabled = import\.meta\.env\.DEV && EDITORIAL_AI_LOCAL_ENABLED && Boolean\(user\?\.isAdmin\)/);
     assert.match(editor, /\{assistantEnabled && <EditorialAiAvailability/);
     assert.match(editor, /Sugerir área/);
     assert.match(editor, /Alterar área jurídica\?/);

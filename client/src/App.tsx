@@ -8,6 +8,7 @@ import Index from "./pages/Index";
 import Auth from "./pages/Auth";
 import AdminPanel from "./pages/AdminPanel";
 import EditorialPreviewPage from "./pages/EditorialPreviewPage";
+import EditorialPublishedPage from "./pages/EditorialPublishedPage";
 import Privacy from "./pages/Privacy";
 import LaborPage from "./pages/LaborPage";
 import LegalPageLayout from "@/components/legal/LegalPageLayout";
@@ -38,6 +39,7 @@ const App = () => (
           {() => <ProtectedRoute component={AdminPanel} />}
         </Route>
         <Route path="/privacidade" component={Privacy} />
+        <Route path="/artigos/:slug" component={EditorialPublishedPage} />
         <Route path="/servicos/trabalhista/assedio-moral">
           {() => <LegalPageLayout page={workplaceHarassmentPage} />}
         </Route>

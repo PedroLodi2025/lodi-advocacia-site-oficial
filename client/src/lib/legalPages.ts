@@ -80,6 +80,9 @@ export interface LegalPageModel {
     description: string;
     canonicalPath: string;
     robots?: string;
+    ogType?: 'website' | 'article';
+    socialImage?: string;
+    socialImageAlt?: string;
   };
 }
 

@@ -83,7 +83,7 @@ describe('S6-C4-NAV-FIX — navegação editorial e institucional', () => {
   it('exclui o próprio artigo da leitura complementar temática', () => {
     const related = fs.readFileSync(path.join(root, 'client/src/components/legal/RelatedArticles.tsx'), 'utf8');
     const layout = fs.readFileSync(path.join(root, 'client/src/components/legal/LegalPageLayout.tsx'), 'utf8');
-    assert.match(related, /getEditorialArticleRoute\(article\.id\) === currentRoute/);
+    assert.match(related, /selectRelatedPublicArticles\(items, category, includeArticleIds, excludeArticleIds, currentRoute\)/);
     assert.match(layout, /currentRoute=\{page\.seo\.canonicalPath\}/);
     assert.equal(getEditorialArticleRoute('vtkob30AbR7ZSAO8wqBm'), bankingAccountBlockPage.seo.canonicalPath);
     assert.equal(getEditorialArticleRoute('NJhnkTifh4PVWxuMzEhT'), autisticBpcPage.seo.canonicalPath);

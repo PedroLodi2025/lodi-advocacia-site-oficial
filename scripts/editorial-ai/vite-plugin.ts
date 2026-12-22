@@ -1,5 +1,10 @@
 import type { Plugin, ViteDevServer } from 'vite';
-import { LocalAiApi, verifyDemoAdminToken, verifyLocalSessionProof } from './local-api';
+import {
+  LocalAiApi,
+  resolveEditorialAiAuthConfig,
+  verifyEditorialAdminToken,
+  verifyEditorialSessionProof,
+} from './local-api';
 
 export const editorialAiLocalApiPlugin = (): Plugin => ({
   name: 'lodi-editorial-ai-local-api',
@@ -10,13 +15,14 @@ export const editorialAiLocalApiPlugin = (): Plugin => ({
   configureServer(server: ViteDevServer) {
     if (server.config.server.host !== '127.0.0.1' || !process.env.EDITORIAL_AI_API_KEY) return;
     const port = server.config.server.port || 5174;
+    const authConfig = resolveEditorialAiAuthConfig(process.env);
     const api = new LocalAiApi({
       allowedHost: `127.0.0.1:${port}`,
       aiPort: 12401,
       apiKey: process.env.EDITORIAL_AI_API_KEY,
       modelId: process.env.EDITORIAL_AI_MODEL || 'editorial-local',
-      verifyAdminToken: (idToken) => verifyDemoAdminToken(idToken),
-      verifySessionProof: verifyLocalSessionProof,
+      verifyAdminToken: (idToken) => verifyEditorialAdminToken(idToken, authConfig),
+      verifySessionProof: (refreshToken, idToken) => verifyEditorialSessionProof(refreshToken, idToken, authConfig),
     });
     server.middlewares.use((request, response, next) => {
       if (!request.url?.startsWith('/api/editorial-ai')) return next();

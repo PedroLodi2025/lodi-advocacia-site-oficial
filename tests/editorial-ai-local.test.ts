@@ -145,8 +145,21 @@ it('valida o tema no editor preenchido antes do modal e novamente ao confirmar',
         if (id.endsWith('/editorialDrafts.ts')) return code.replace("'./editorialFeatureFlag'", "'virtual:test-draft-memory'");
       },
       load(id) {
-        if (id === '\0test-draft-memory') return 'export const EDITORIAL_DRAFTS_MODE = "memory"';
-        if (id.endsWith('/editorialFeatureFlag.ts')) return 'export const EDITORIAL_DRAFTS_MODE = "emulator"';
+        if (id === '\0test-draft-memory') return [
+          'export const EDITORIAL_DRAFTS_MODE = "memory";',
+          'export const EDITORIAL_RUNTIME_CONFIG = { draftsMode: "memory", draftsConfigError: null, productionEnabled: false, mediaConfigured: false, panelEnabled: true, publicationsEnabled: false, indexingEnabled: false, aiLocalEnabled: true };',
+        ].join('\n');
+        if (id.endsWith('/editorialFeatureFlag.ts')) return [
+          'export const EDITORIAL_DRAFTS_MODE = "emulator";',
+          'export const EDITORIAL_DRAFTS_CONFIG_ERROR = null;',
+          'export const EDITORIAL_PRODUCTION_ENABLED = false;',
+          'export const EDITORIAL_MEDIA_CONFIGURED = false;',
+          'export const EDITORIAL_PANEL_ENABLED = true;',
+          'export const EDITORIAL_PUBLICATIONS_ENABLED = false;',
+          'export const EDITORIAL_INDEXING_ENABLED = false;',
+          'export const EDITORIAL_AI_LOCAL_ENABLED = true;',
+          'export const EDITORIAL_RUNTIME_CONFIG = { draftsMode: "emulator", draftsConfigError: null, productionEnabled: false, mediaConfigured: false, panelEnabled: true, publicationsEnabled: false, indexingEnabled: false, aiLocalEnabled: true };',
+        ].join('\n');
         if (id.endsWith('/useAuth.tsx')) return 'export const useAuth = () => ({ user: { isAdmin: true } })';
         if (id.endsWith('/firebase.ts')) return 'export const auth = {}, db = {}, FIREBASE_EMULATORS_ENABLED = false';
       },

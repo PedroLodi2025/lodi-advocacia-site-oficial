@@ -133,7 +133,7 @@ describe('S6-C1 — página piloto trabalhista', () => {
     assert.match(stylesheet, /#faf9f6/);
     assert.match(stylesheet, /#efeae2/);
     assert.match(stylesheet, /#292929/);
-    assert.match(related, /getArticles/);
+    assert.match(related, /getPublicArticles/);
     assert.match(layout, /SourceIcon/);
     assert.match(stylesheet, /legal-page__split/);
     assert.match(stylesheet, /legal-page__source-icon/);

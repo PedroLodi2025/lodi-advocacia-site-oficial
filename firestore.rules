@@ -80,9 +80,8 @@ service cloud.firestore {
     }
 
     function isEditorialString(value, minimum, maximum) {
-      return value is string
-        && value.size() >= minimum
-        && value.size() <= maximum;
+      let length = value.size();
+      return value is string && length >= minimum && length <= maximum;
     }
 
     function isEditorialAsset(value) {
@@ -92,24 +91,18 @@ service cloud.firestore {
         && (value.src.matches('^/[^/].*$')
             || value.src.matches('^https://media\\.lodiadvocacia\\.com\\.br/.+$'))
         && isEditorialString(value.alt, 5, 300)
-        && value.format == 'webp'
-        && value.width == 1200
-        && value.height == 800
-        && value.watermarked == true
+        && [value.format, value.width, value.height, value.watermarked] == ['webp', 1200, 800, true]
         && (!('mode' in value) || value.mode in ['category-banner', 'editorial-image']);
     }
 
     function isEditorialBlock(value) {
+      let image = value.image;
       return value is map
         && isEditorialString(value.subtitle, 3, 160)
         && isEditorialString(value.text, 20, 12000)
-        && isEditorialBlockImage(value.image);
+        && isEditorialBlockImage(image);
     }
 
-    // Os ativos dos blocos mantêm as garantias de origem, formato e texto
-    // alternativo. Dimensões e marca d’água já são validadas pelo modelo
-    // TypeScript antes da gravação; o destaque da publicação continua usando a
-    // validação completa de isEditorialAsset.
     function isEditorialBlockImage(value) {
       return value is map
         && value.kind in ['local', 'r2']
@@ -117,12 +110,13 @@ service cloud.firestore {
         && (value.src.matches('^/[^/].*$')
             || value.src.matches('^https://media\\.lodiadvocacia\\.com\\.br/.+$'))
         && isEditorialString(value.alt, 5, 300)
-        && value.format == 'webp';
+        && [value.format, value.width, value.height, value.watermarked] == ['webp', 1200, 800, true];
     }
 
     function isEditorialFaq(value) {
-      // Firestore Rules não possui iteração sobre listas. O cliente valida cada
-      // item; a camada de regras limita o tipo e a quantidade do conjunto.
+      // Limitação confirmada na FIX-02: apenas tipo da lista e cardinalidade.
+      // Validação individual no cliente NÃO é uma fronteira de segurança.
+      // Ver docs/S6-D-G-B-FIX-02.md antes de habilitar escrita pública/oficial.
       return value is list && value.size() <= 20;
     }
 
@@ -136,36 +130,27 @@ service cloud.firestore {
     }
 
     function isEditorialContent(data) {
-      return data.schema_version == 1
+      let hero = data.hero;
+      let blocks = data.blocks;
+      let seo = data.seo;
+      return data is map
+        && data.schema_version == 1
         && isEditorialString(data.title, 5, 180)
         && isEditorialCategory(data.category_id)
         && isEditorialString(data.summary, 20, 500)
         && data.slug is string
         && data.slug.matches('^[a-z0-9]+(-[a-z0-9]+)*$')
         && data.slug.size() <= 120
-        && data.hero is map
-        && data.hero.kind in ['local', 'r2']
-        && data.hero.src is string
-        && (data.hero.src.matches('^/[^/].*$')
-            || data.hero.src.matches('^https://media\\.lodiadvocacia\\.com\\.br/.+$'))
-        && isEditorialString(data.hero.alt, 5, 300)
-        && data.hero.format == 'webp'
-        && data.hero.width == 1200
-        && data.hero.height == 800
-        && data.hero.watermarked == true
-        && data.hero.mode in ['category-banner', 'editorial-image']
-        && data.blocks is list
-        && data.blocks.size() == 3
-        && isEditorialBlock(data.blocks[0])
-        && isEditorialBlock(data.blocks[1])
-        && isEditorialBlock(data.blocks[2])
+        && isEditorialAsset(hero)
+        && hero.mode in ['category-banner', 'editorial-image']
+        && blocks is list
+        && blocks.size() == 3
+        && isEditorialBlock(blocks[0])
+        && isEditorialBlock(blocks[1])
+        && isEditorialBlock(blocks[2])
         && isEditorialFaq(data.faq)
-        && data.seo is map
-        && isEditorialString(data.seo.title, 5, 180)
-        && isEditorialString(data.seo.description, 20, 320)
-        && data.seo.canonical_path is string
-        && data.seo.canonical_path.matches('^/artigos/[a-z0-9]+(-[a-z0-9]+)*$')
-        && data.seo.canonical_path == '/artigos/' + data.slug;
+        && isEditorialSeo(seo)
+        && seo.canonical_path == '/artigos/' + data.slug;
     }
 
     function isValidEditorialDraft(data) {
@@ -175,16 +160,6 @@ service cloud.firestore {
           'updated_at', 'scheduled_at', 'reviewed_at', 'reviewed_by',
           'legacy_article_id'
         ])
-        && data.schema_version == 1
-        && isEditorialContent(data)
-        && data.category_id in ['banking', 'labor', 'family', 'consumer', 'previdenciario']
-        && data.slug is string
-        && data.slug.matches('^[a-z0-9]+(-[a-z0-9]+)*$')
-        && data.slug.size() <= 120
-        && data.blocks is list
-        && data.blocks.size() == 3
-        && data.faq is list
-        && data.faq.size() <= 20
         && isEditorialStatus(data.status)
         && data.revision is int
         && data.revision >= 1
@@ -192,45 +167,120 @@ service cloud.firestore {
         && data.updated_at is timestamp
         && (!('scheduled_at' in data) || data.scheduled_at is timestamp)
         && (!('reviewed_at' in data) || data.reviewed_at is timestamp)
+        && (data.status != 'review' || data.reviewed_by == request.auth.uid)
         && (!('reviewed_by' in data) || isEditorialString(data.reviewed_by, 1, 128))
         && (!('legacy_article_id' in data) || isEditorialString(data.legacy_article_id, 1, 128));
     }
 
     function isValidEditorialPublication(data) {
-      return data.keys().hasOnly([
+      // A validação detalhada do conteúdo ocorre no rascunho de origem. A
+      // regra de publicação exige igualdade do conteúdo compartilhado com a
+      // revisão aprovada, evitando duplicar a validação profunda na transação.
+      return data is map
+        && data.keys().hasOnly([
           'schema_version', 'title', 'category_id', 'summary', 'slug', 'hero',
-          'blocks', 'faq', 'seo', 'status', 'source_article_id',
-          'publication_version', 'published_at', 'reviewed_at', 'reviewed_by'
+          'blocks', 'faq', 'seo', 'status', 'source_draft_id', 'source_article_id',
+          'publication_version', 'published_at', 'reviewed_at', 'reviewed_by',
+          'unpublished_at', 'unpublished_by', 'legal_references'
         ])
         && data.schema_version == 1
-        && data.category_id in ['banking', 'labor', 'family', 'consumer', 'previdenciario']
         && data.slug is string
-        && data.slug.matches('^[a-z0-9]+(-[a-z0-9]+)*$')
-        && data.slug.size() <= 120
-        && data.blocks is list
-        && data.blocks.size() == 3
-        && data.faq is list
-        && data.faq.size() <= 20
-        && data.status == 'published'
+        && data.status in ['published', 'archived']
+        && isEditorialString(data.source_draft_id, 1, 128)
         && isEditorialString(data.source_article_id, 1, 128)
         && data.publication_version is int
         && data.publication_version >= 1
         && data.published_at is timestamp
         && data.reviewed_at is timestamp
-        && isEditorialString(data.reviewed_by, 1, 128);
+        && isEditorialString(data.reviewed_by, 1, 128)
+        && (!('legal_references' in data) || (data.legal_references is list && data.legal_references.size() <= 20))
+        && ((data.status == 'published'
+              && !('unpublished_at' in data)
+              && !('unpublished_by' in data))
+            || (data.status == 'archived'
+              && data.unpublished_at is timestamp
+              && isEditorialString(data.unpublished_by, 1, 128)));
+    }
+
+    // O snapshot é comparado campo a campo com a revisão já aprovada. Evita
+    // MapDiff profundo, que pode exceder o orçamento de expressões para listas
+    // editoriais extensas.
+    function matchesApprovedEditorialDraft(data) {
+      let draftPath = /databases/$(database)/documents/editorial_articles/$(data.source_draft_id);
+      let approved = getAfter(draftPath).data;
+      return approved.status == 'review'
+        && approved.revision == data.publication_version
+        && approved.reviewed_by == request.auth.uid
+        && data.reviewed_by == request.auth.uid
+        && approved.reviewed_at == data.reviewed_at
+        && data.source_article_id == approved.get('legacy_article_id', data.source_draft_id)
+        && data.schema_version == approved.schema_version
+        && data.title == approved.title
+        && data.category_id == approved.category_id
+        && data.summary == approved.summary
+        && data.slug == approved.slug
+        && data.hero == approved.hero
+        && data.blocks == approved.blocks
+        && data.faq == approved.faq
+        && data.seo == approved.seo;
     }
 
     function isValidEditorialTransition(fromStatus, toStatus) {
-      return (fromStatus == 'draft'
-          && toStatus in ['draft', 'review', 'archived'])
-        || (fromStatus == 'review'
-          && toStatus in ['review', 'draft', 'scheduled', 'archived'])
-        || (fromStatus == 'scheduled'
-          && toStatus in ['scheduled', 'published', 'review', 'archived'])
-        || (fromStatus == 'published'
-          && toStatus in ['published', 'archived'])
-        || (fromStatus == 'archived'
-          && toStatus in ['archived', 'draft']);
+      // Uma única correspondência evita avaliar cinco listas de transições.
+      return fromStatus is string && toStatus is string
+        && (fromStatus + '>' + toStatus).matches(
+          '^(draft>(draft|review|archived)|review>(review|draft|scheduled|archived)|scheduled>(scheduled|published|review|archived)|published>(published|archived)|archived>(archived|draft))$'
+        );
+    }
+
+    function isPromotedEditorialAsset(before, after) {
+      // Somente a troca local -> URL durável determinística do Worker, mantendo
+      // todos os demais atributos do ativo e a mesma revisão aprovada.
+      return before is map && after is map
+        && after.diff(before).affectedKeys().hasOnly(['kind', 'src'])
+        && before.kind == 'local' && after.kind == 'r2'
+        && before.src is string && before.src.matches('^/__editorial_media__/[A-Za-z0-9-]+\\.webp$')
+        && after.src is string
+        && after.src.matches('^https://media\\.lodiadvocacia\\.com\\.br/v1/media/artigos/editorial/[0-9a-f]{64}\\.webp$');
+    }
+
+    function isPromotedEditorialBlock(before, after) {
+      return before is map && after is map
+        && after.diff(before).affectedKeys().hasOnly(['image'])
+        && (before.image == after.image || isPromotedEditorialAsset(before.image, after.image));
+    }
+
+    function isPromotedEditorialBlocks(before, after) {
+      return before is list && after is list
+        && before.size() == 3 && after.size() == 3
+        && isPromotedEditorialBlock(before[0], after[0])
+        && isPromotedEditorialBlock(before[1], after[1])
+        && isPromotedEditorialBlock(before[2], after[2]);
+    }
+
+    function isPromotedEditorialSeo(before, after) {
+      return before is map && after is map
+        && after.diff(before).affectedKeys().hasOnly(['og_image'])
+        && 'og_image' in before && 'og_image' in after
+        && isPromotedEditorialAsset(before.og_image, after.og_image);
+    }
+
+    function isValidEditorialUpdate(before, after) {
+      // A escolha é exclusiva: não revalida imagens/textos numa aprovação.
+      // Na mesma revisão, ativos locais podem ser promovidos uma única vez para
+      // as URLs duráveis do Worker, sem alterar texto, autoria ou revisão.
+      return after.revision == before.revision + 1
+        ? isEditorialContent(after)
+        : (after.revision == before.revision
+          && after.title == before.title
+          && after.schema_version == before.schema_version
+          && after.category_id == before.category_id
+          && after.summary == before.summary
+          && after.slug == before.slug
+          && (after.hero == before.hero || isPromotedEditorialAsset(before.hero, after.hero))
+          && (after.blocks == before.blocks || isPromotedEditorialBlocks(before.blocks, after.blocks))
+          && after.faq == before.faq
+          && (after.seo == before.seo || isPromotedEditorialSeo(before.seo, after.seo)));
     }
 
     function isValidArticleFields(data, oldUrl, oldImageUrl) {
@@ -304,11 +354,15 @@ service cloud.firestore {
       allow read: if isAdmin();
 
       allow create: if isAdmin()
-        && isValidEditorialDraft(request.resource.data);
+        && isValidEditorialDraft(request.resource.data)
+        && isEditorialContent(request.resource.data);
 
       allow update: if isAdmin()
+        && isValidEditorialTransition(resource.data.status, request.resource.data.status)
+        && request.resource.data.created_at == resource.data.created_at
+        && request.resource.data.get('legacy_article_id', '') == resource.data.get('legacy_article_id', '')
         && isValidEditorialDraft(request.resource.data)
-        && isValidEditorialTransition(resource.data.status, request.resource.data.status);
+        && isValidEditorialUpdate(resource.data, request.resource.data);
 
       allow delete: if isAdmin();
     }
@@ -325,15 +379,30 @@ service cloud.firestore {
 
       allow create: if isAdmin()
         && request.resource.id == request.resource.data.slug
-        && isValidEditorialPublication(request.resource.data);
+        && request.resource.data.status == 'published'
+        && isValidEditorialPublication(request.resource.data)
+        && matchesApprovedEditorialDraft(request.resource.data);
 
       allow update: if isAdmin()
         && request.resource.id == publicationSlug
         && request.resource.data.slug == publicationSlug
+        && request.resource.data.source_draft_id == resource.data.source_draft_id
+        && request.resource.data.source_article_id == resource.data.source_article_id
         && isValidEditorialPublication(request.resource.data)
-        && request.resource.data.publication_version > resource.data.publication_version;
+        && ((request.resource.data.status == 'published'
+              && resource.data.status in ['published', 'archived']
+              && request.resource.data.publication_version > resource.data.publication_version
+              && matchesApprovedEditorialDraft(request.resource.data))
+            || (resource.data.status == 'published'
+              && request.resource.data.status == 'archived'
+              && request.resource.data.publication_version == resource.data.publication_version
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'unpublished_at', 'unpublished_by'])
+              && request.resource.data.unpublished_at is timestamp
+              && request.resource.data.unpublished_by == request.auth.uid));
 
-      allow delete: if isAdmin();
+      // Despublicações futuras devem ser transições administrativas de estado,
+      // preservando o snapshot e seu histórico. Exclusão física é negada.
+      allow delete: if false;
     }
 
     // =========================================================================

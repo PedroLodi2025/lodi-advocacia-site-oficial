@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type TextareaHTMLAttributes } from 'react';
-import { AlertCircle, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Eye, ExternalLink, FilePlus2, Pencil, Save, SlidersHorizontal, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { AlertCircle, Archive, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Eye, ExternalLink, FilePlus2, Pencil, Save, SlidersHorizontal, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,6 +10,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/useAuth';
 import { useLocation } from 'wouter';
 import {
+  archiveEditorialPublication,
   createEditorialDraft,
   deleteEditorialDraft,
   getEditorialDraft,
@@ -21,6 +22,7 @@ import {
   updateEditorialDraft,
   type EditorialDraftInput,
   type EditorialDraftRecord,
+  type EditorialDraftStore,
 } from '@/lib/editorialDrafts';
 import {
   changeEditorialCategory,
@@ -36,7 +38,14 @@ import {
 } from '@/lib/editorialEditorModel';
 import { getEditorialSources } from '@/lib/editorialModel';
 import { formatEditorialHeroTitle } from '@/lib/editorialHeroTitle';
-import { EDITORIAL_DRAFTS_MODE } from '@/lib/editorialFeatureFlag';
+import {
+  EDITORIAL_AI_LOCAL_ENABLED,
+  EDITORIAL_DRAFTS_CONFIG_ERROR,
+  EDITORIAL_DRAFTS_MODE,
+  EDITORIAL_MEDIA_CONFIGURED,
+  EDITORIAL_PRODUCTION_ENABLED,
+  EDITORIAL_PUBLICATIONS_ENABLED,
+} from '@/lib/editorialFeatureFlag';
 import {
   createLocalEditorialAsset,
   isEditorialLocalMediaSource,
@@ -287,7 +296,7 @@ const LocalPreviewPicker = ({
         </div>
       ) : null}
       <p className="text-[0.6875rem] leading-relaxed text-muted-foreground">
-        A imagem é validada, recortada em 3:2, convertida para WebP 1200 × 800 e recebe a marca d’água oficial antes de ser armazenada somente no ambiente local.
+        A imagem é validada, recortada em 3:2, convertida para WebP 1200 × 800 e recebe a marca d’água oficial antes de ser armazenada para a publicação.
       </p>
     </div>
   );
@@ -313,7 +322,7 @@ interface EditorialEditorProps {
 }
 
 type EditorialDraftFilter = 'all' | 'draft' | 'review' | 'published';
-type PendingEditorialAction = { kind: 'delete' | 'publish'; item: EditorialDraftRecord };
+type PendingEditorialAction = { kind: 'delete' | 'publish' | 'archive'; item: EditorialDraftRecord };
 
 const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorProps) => {
   const { toast } = useToast();
@@ -342,7 +351,11 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
     marks: Record<string, string>; images: string[]; grounding?: EditorialGrounding; groundingReview: Record<string, GroundingReviewState>;
   }>();
   const [generationNotice, setGenerationNotice] = useState('');
-  const assistantEnabled = import.meta.env.DEV && EDITORIAL_DRAFTS_MODE === 'emulator' && Boolean(user?.isAdmin);
+  const assistantEnabled = import.meta.env.DEV && EDITORIAL_AI_LOCAL_ENABLED && Boolean(user?.isAdmin);
+  const isProductionMode = EDITORIAL_DRAFTS_MODE === 'production';
+  const canPublishInEnvironment = !isProductionMode
+    || (EDITORIAL_PRODUCTION_ENABLED && EDITORIAL_PUBLICATIONS_ENABLED && EDITORIAL_MEDIA_CONFIGURED);
+  const storageLabel = isProductionMode ? 'Firebase de produção' : EDITORIAL_DRAFTS_MODE === 'emulator' ? 'Firestore Emulator local' : 'Memória local';
   const assistant = useAssistant(draft, activeDraftId, step, assistantEnabled);
   const [highestStep, setHighestStep] = useState<EditorialEditorStep>(1);
   const [errors, setErrors] = useState<string[]>([]);
@@ -350,7 +363,8 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
   const [isSaving, setIsSaving] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const [draftFilter, setDraftFilter] = useState<EditorialDraftFilter>('all');
-  const [publishedSlugs, setPublishedSlugs] = useState<Set<string>>(new Set());
+  const [publicationsBySlug, setPublicationsBySlug] = useState<Record<string, { status: 'published' | 'archived'; version: number }>>({});
+  const publishedSlugs = useMemo(() => new Set(Object.entries(publicationsBySlug).filter(([, publication]) => publication.status === 'published').map(([slug]) => slug)), [publicationsBySlug]);
   const [pendingAction, setPendingAction] = useState<PendingEditorialAction | null>(null);
   const [isProcessingAction, setIsProcessingAction] = useState(false);
   const [localPreviews, setLocalPreviews] = useState<Record<string, string>>({});
@@ -394,7 +408,7 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
 
   const refreshEditorialList = async (store = getEditorialDraftStore()): Promise<EditorialDraftRecord[]> => {
     const [items, publications] = await Promise.all([listEditorialDrafts(store), listEditorialPublications(store)]);
-    setPublishedSlugs(new Set(publications.map((publication) => publication.slug)));
+    setPublicationsBySlug(Object.fromEntries(publications.map((publication) => [publication.slug, { status: publication.status, version: publication.publication_version }])));
     setDrafts(items);
     return items;
   };
@@ -426,13 +440,26 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
   useEffect(() => {
     let mounted = true;
     setIsLoading(true);
-    const store = getEditorialDraftStore();
+    let store: EditorialDraftStore;
+    try {
+      store = getEditorialDraftStore();
+    } catch (error) {
+      if (mounted) {
+        setIsLoading(false);
+        toast({
+          title: 'Ambiente editorial indisponível',
+          description: error instanceof Error ? error.message : 'Verifique a configuração do ambiente editorial.',
+          variant: 'destructive',
+        });
+      }
+      return;
+    }
     void refreshLocalMediaLibrary();
     Promise.all([listEditorialDrafts(store), listEditorialPublications(store)])
       .then(async ([items, publications]) => {
         if (mounted) {
           setDrafts(items);
-          setPublishedSlugs(new Set(publications.map((publication) => publication.slug)));
+          setPublicationsBySlug(Object.fromEntries(publications.map((publication) => [publication.slug, { status: publication.status, version: publication.publication_version }])));
         }
         if (!initialDraftId) return;
         const loaded = await getEditorialDraft(initialDraftId, store);
@@ -778,13 +805,18 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
   };
 
   const isPublishedInHomologation = (item: EditorialDraftRecord): boolean => publishedSlugs.has(item.slug) && item.status === 'review';
-  const canApproveItem = (item: EditorialDraftRecord): boolean => item.status === 'draft' || (item.status === 'review' && !publishedSlugs.has(item.slug));
-  const canDeleteItem = (item: EditorialDraftRecord): boolean => !publishedSlugs.has(item.slug) && item.status !== 'published';
+  const isArchivedPublication = (item: EditorialDraftRecord): boolean => publicationsBySlug[item.slug]?.status === 'archived' || item.status === 'archived';
+  const canApproveItem = (item: EditorialDraftRecord): boolean => item.status === 'draft'
+    || (item.status === 'review' && !publishedSlugs.has(item.slug)
+      && !(publicationsBySlug[item.slug]?.status === 'archived'
+        && (publicationsBySlug[item.slug]?.version ?? 0) >= item.revision));
+  const canDeleteItem = (item: EditorialDraftRecord): boolean => !publicationsBySlug[item.slug] && item.status !== 'published';
+  const canArchiveItem = (item: EditorialDraftRecord): boolean => publicationsBySlug[item.slug]?.status === 'published' && item.status !== 'archived';
   const editorialStatusLabel = (item: EditorialDraftRecord): string => {
-    if (isPublishedInHomologation(item) || item.status === 'published') return 'Publicado em homologação';
+    if (isPublishedInHomologation(item) || item.status === 'published') return isProductionMode ? 'Publicado' : 'Publicado em homologação';
+    if (isArchivedPublication(item)) return 'Arquivado';
     if (item.status === 'review') return 'Aprovado';
     if (item.status === 'scheduled') return 'Agendado';
-    if (item.status === 'archived') return 'Arquivado';
     return 'Rascunho';
   };
 
@@ -793,11 +825,11 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
     if (draftFilter === 'published') return isPublishedInHomologation(item) || item.status === 'published';
     if (draftFilter === 'review') return item.status === 'review' && !publishedSlugs.has(item.slug);
     return item.status === 'draft';
-  }), [draftFilter, drafts, publishedSlugs]);
+  }), [draftFilter, drafts, publicationsBySlug, publishedSlugs]);
 
   const handleDeleteRequest = (item: EditorialDraftRecord) => {
     if (!canDeleteItem(item)) {
-      toast({ title: 'Exclusão não disponível', description: 'Artigos com publicação local preservada não podem ser excluídos por este fluxo.', variant: 'destructive' });
+      toast({ title: 'Exclusão não disponível', description: 'Artigos com publicação preservada não podem ser excluídos por este fluxo.', variant: 'destructive' });
       return;
     }
     if (isDirty && activeDraftId === item.id && !window.confirm('Há alterações não salvas. Deseja descartá-las antes de excluir este rascunho?')) return;
@@ -805,18 +837,34 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
   };
 
   const handlePublishRequest = (item: EditorialDraftRecord) => {
+    if (!canPublishInEnvironment) {
+      toast({
+        title: 'Publicação oficial desativada',
+        description: 'A publicação oficial exige autorização explícita das configurações de produção.',
+        variant: 'destructive',
+      });
+      return;
+    }
     if (isDirty && activeDraftId === item.id) {
-      toast({ title: 'Salve o rascunho antes da aprovação', description: 'A aprovação local usa somente a última versão salva.', variant: 'destructive' });
+      toast({ title: 'Salve o rascunho antes da aprovação', description: isProductionMode ? 'A aprovação usa somente a última versão salva.' : 'A aprovação local usa somente a última versão salva.', variant: 'destructive' });
       return;
     }
     const candidate = activeDraftId === item.id ? draft : item;
     const validationErrors = getEditorialStepIssues(candidate, 4).map(formatEditorialIssue);
     if (validationErrors.length > 0) {
       setErrors(validationErrors);
-      toast({ title: 'Artigo não pode ser aprovado', description: 'Corrija os campos indicados antes da aprovação local.', variant: 'destructive' });
+      toast({ title: 'Artigo não pode ser aprovado', description: isProductionMode ? 'Corrija os campos indicados antes da aprovação.' : 'Corrija os campos indicados antes da aprovação local.', variant: 'destructive' });
       return;
     }
     setPendingAction({ kind: 'publish', item });
+  };
+
+  const handleArchiveRequest = (item: EditorialDraftRecord) => {
+    if (!canArchiveItem(item)) {
+      toast({ title: 'Arquivamento não disponível', description: 'Somente artigos publicados podem ser arquivados.', variant: 'destructive' });
+      return;
+    }
+    setPendingAction({ kind: 'archive', item });
   };
 
   const executePendingAction = async () => {
@@ -828,9 +876,16 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
         await deleteEditorialDraft(pendingAction.item.id, store);
         await refreshEditorialList(store);
         if (activeDraftId === pendingAction.item.id) resetEditor();
-        toast({ title: 'Rascunho excluído', description: 'O artigo foi removido somente do ambiente local.' });
+        toast({ title: 'Rascunho excluído', description: isProductionMode ? 'O rascunho foi excluído do ambiente editorial.' : 'O artigo foi removido somente do ambiente local.' });
+      } else if (pendingAction.kind === 'archive') {
+        const owner = user?.id ?? 'admin-local';
+        await archiveEditorialPublication(pendingAction.item.slug, owner, store);
+        await refreshEditorialList(store);
+        toast({ title: 'Artigo arquivado', description: 'O artigo deixou de ser exibido publicamente e permanece preservado no histórico editorial.' });
       } else {
-        const publication = await publishEditorialDraft(pendingAction.item.id, user?.id ?? 'admin-local', store);
+        const owner = user?.id ?? 'admin-local';
+        const receipt = await getEditorialResearchReceipt(owner, pendingAction.item.id, pendingAction.item.revision);
+        const publication = await publishEditorialDraft(pendingAction.item.id, owner, store, { receipt });
         await refreshEditorialList(store);
         if (activeDraftId === pendingAction.item.id) {
           const refreshed = await getEditorialDraft(pendingAction.item.id, store);
@@ -838,13 +893,18 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
           setIsDirty(false);
           setErrors([]);
         }
-        toast({ title: 'Artigo aprovado e publicado localmente', description: `A versão ${publication.publication_version} está disponível apenas no ambiente de homologação.` });
+        toast({
+          title: isProductionMode ? 'Artigo aprovado e publicado' : 'Artigo aprovado e publicado localmente',
+          description: isProductionMode
+            ? `A versão ${publication.publication_version} foi publicada no ambiente oficial.`
+            : `A versão ${publication.publication_version} está disponível apenas no ambiente de homologação.`,
+        });
       }
       setPendingAction(null);
     } catch (error) {
       toast({
-        title: pendingAction.kind === 'delete' ? 'Exclusão não realizada' : 'Aprovação não realizada',
-        description: getEditorialDraftUserMessage(error, pendingAction.kind === 'delete' ? 'excluir' : 'publicar'),
+        title: pendingAction.kind === 'delete' ? 'Exclusão não realizada' : pendingAction.kind === 'archive' ? 'Arquivamento não realizado' : 'Aprovação não realizada',
+        description: getEditorialDraftUserMessage(error, pendingAction.kind === 'delete' ? 'excluir' : pendingAction.kind === 'archive' ? 'arquivar' : 'publicar'),
         variant: 'destructive',
       });
     } finally {
@@ -854,7 +914,7 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
 
   const handlePublishCurrentDraft = () => {
     if (!activeDraftId) {
-      toast({ title: 'Rascunho ainda não salvo', description: 'Salve o artigo antes de aprovar e publicar localmente.', variant: 'destructive' });
+      toast({ title: 'Rascunho ainda não salvo', description: isProductionMode ? 'Salve o artigo antes de aprovar e publicar.' : 'Salve o artigo antes de aprovar e publicar localmente.', variant: 'destructive' });
       return;
     }
     const item = drafts.find((candidate) => candidate.id === activeDraftId);
@@ -1027,14 +1087,17 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
               <p className="mt-1 text-sm text-muted-foreground">Prepare e revise o artigo em quatro etapas.</p>
             </div>
             <div className="flex flex-wrap justify-end gap-2">
-              <Badge variant="outline" className="border-primary/40 text-primary">Rascunho local</Badge>
-              <Badge variant="outline" className="border-border text-muted-foreground">
-                {EDITORIAL_DRAFTS_MODE === 'emulator' ? 'Firestore Emulator local' : 'Memória local'}
-              </Badge>
+              <Badge variant="outline" className="border-primary/40 text-primary">{isProductionMode ? 'Ambiente editorial' : 'Rascunho local'}</Badge>
+              <Badge variant="outline" className="border-border text-muted-foreground">{storageLabel}</Badge>
             </div>
           </div>
         </CardHeader>
         <CardContent className="space-y-6 pt-6">
+          {EDITORIAL_DRAFTS_CONFIG_ERROR && (
+            <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+              {EDITORIAL_DRAFTS_CONFIG_ERROR}
+            </div>
+          )}
           {assistantEnabled && <EditorialAiAvailability assistant={assistant} />}
           {assistantEnabled && generationUndo && (
             <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -1387,7 +1450,9 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                 })}
               />
               <div className="rounded-md border border-primary/30 bg-primary/5 p-4 text-sm text-muted-foreground">
-                A aprovação cria uma publicação somente no ambiente local de homologação. Nenhuma alteração pública será feita no site oficial.
+                {isProductionMode
+                  ? 'A aprovação e publicação tornam o artigo público no site oficial. Confira o conteúdo e as referências antes de confirmar.'
+                  : 'A aprovação cria uma publicação somente no ambiente local de homologação. Nenhuma alteração pública será feita no site oficial.'}
               </div>
             </section>
           )}
@@ -1406,7 +1471,7 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                   <Button type="button" variant="outline" onClick={() => handlePreview()} disabled={isSaving}>
                     <Eye className="h-4 w-4" aria-hidden="true" /> Pré-visualizar artigo
                   </Button>
-                  <Button type="button" variant="secondary" onClick={handlePublishCurrentDraft} disabled={isSaving || isDirty}>
+                  <Button type="button" variant="secondary" onClick={handlePublishCurrentDraft} disabled={isSaving || isDirty || !canPublishInEnvironment} title={!canPublishInEnvironment ? 'Publicação oficial desativada pelas configurações de produção ou de mídia durável.' : undefined}>
                     <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> Aprovar e publicar
                   </Button>
                   <Button type="button" onClick={handleSave} disabled={isSaving}>
@@ -1464,8 +1529,13 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                         <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Editar
                       </Button>
                       {canApproveItem(item) ? (
-                        <Button type="button" variant="ghost" size="sm" className="h-auto min-h-9 min-w-0 max-w-full justify-start whitespace-normal break-words px-2 py-2 text-left text-xs leading-tight text-primary" onClick={() => handlePublishRequest(item)}>
+                        <Button type="button" variant="ghost" size="sm" className="h-auto min-h-9 min-w-0 max-w-full justify-start whitespace-normal break-words px-2 py-2 text-left text-xs leading-tight text-primary" onClick={() => handlePublishRequest(item)} disabled={!canPublishInEnvironment}>
                           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Aprovar e publicar
+                        </Button>
+                      ) : <span />}
+                      {canArchiveItem(item) ? (
+                        <Button type="button" variant="ghost" size="sm" className="h-auto min-h-9 min-w-0 max-w-full justify-start whitespace-normal break-words px-2 py-2 text-left text-xs leading-tight" onClick={() => handleArchiveRequest(item)}>
+                          <Archive className="h-3.5 w-3.5" aria-hidden="true" /> Arquivar
                         </Button>
                       ) : <span />}
                       {canDeleteItem(item) ? (
@@ -1482,12 +1552,14 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
         </Card>
         <Card className="border-border bg-card">
           <CardContent className="space-y-3 p-5 text-sm text-muted-foreground">
-            <p className="font-semibold text-foreground">Escopo desta etapa</p>
+            <p className="font-semibold text-foreground">{isProductionMode ? 'Ambiente editorial' : 'Escopo deste ambiente'}</p>
             <ul className="list-disc space-y-2 pl-4">
-              <li>Persistência somente como rascunho.</li>
-              <li>Aprovação e publicação restritas à homologação local.</li>
-              <li>Sem upload para R2.</li>
-              <li>Sem publicação no site oficial ou agendamento.</li>
+              <li>{isProductionMode ? 'Persistência no Firebase de produção.' : EDITORIAL_DRAFTS_MODE === 'emulator' ? 'Persistência no Firestore Emulator local.' : 'Persistência apenas em memória; o conteúdo não sobrevive ao recarregamento.'}</li>
+              <li>{isProductionMode
+                ? (canPublishInEnvironment ? 'Publicação oficial habilitada por configuração explícita.' : 'Publicação oficial desativada por configuração.')
+                : 'Aprovação e publicação restritas à homologação local.'}</li>
+              <li>{isProductionMode ? (EDITORIAL_MEDIA_CONFIGURED ? 'Mídia própria enviada ao armazenamento durável configurado na publicação.' : 'Mídia durável não configurada para publicação oficial.') : 'Imagens próprias locais; envio durável disponível quando configurado.'}</li>
+              {!isProductionMode && <li>Sem publicação no site oficial ou agendamento.</li>}
             </ul>
           </CardContent>
         </Card>
@@ -1497,17 +1569,21 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="presentation">
           <div className="w-full max-w-lg rounded-md border border-border bg-card p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="editorial-action-dialog-title">
             <h2 id="editorial-action-dialog-title" className="font-display text-2xl text-foreground">
-              {pendingAction.kind === 'delete' ? 'Excluir rascunho' : 'Aprovar e publicar localmente'}
+              {pendingAction.kind === 'delete' ? 'Excluir rascunho' : pendingAction.kind === 'archive' ? 'Arquivar artigo' : isProductionMode ? 'Aprovar e publicar no site oficial' : 'Aprovar e publicar localmente'}
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
               {pendingAction.kind === 'delete'
                 ? `Tem certeza de que deseja excluir este rascunho? ${pendingAction.item.title}. Esta ação não poderá ser desfeita.`
-                : `Aprovar e publicar este artigo no ambiente local de homologação? ${pendingAction.item.title}. Nenhuma publicação será realizada no site oficial.`}
+                : pendingAction.kind === 'archive'
+                  ? `Retirar este artigo da exibição pública? ${pendingAction.item.title}. O snapshot será preservado como arquivado.`
+                  : isProductionMode
+                    ? `Aprovar e publicar este artigo no site oficial? ${pendingAction.item.title}. Ele ficará disponível publicamente até ser arquivado.`
+                    : `Aprovar e publicar este artigo no ambiente local de homologação? ${pendingAction.item.title}. Nenhuma publicação será realizada no site oficial.`}
             </p>
             <div className="mt-6 flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setPendingAction(null)} disabled={isProcessingAction}>Cancelar</Button>
               <Button type="button" variant={pendingAction.kind === 'delete' ? 'destructive' : 'default'} onClick={() => void executePendingAction()} disabled={isProcessingAction}>
-                {pendingAction.kind === 'delete' ? 'Excluir rascunho' : 'Aprovar e publicar'}
+                {pendingAction.kind === 'delete' ? 'Excluir rascunho' : pendingAction.kind === 'archive' ? 'Arquivar artigo' : 'Aprovar e publicar'}
               </Button>
             </div>
           </div>

@@ -7,6 +7,10 @@ token ou chave S3 no repositório.
 
 - `POST /v1/media/articles`: exige `Authorization: Bearer <Firebase ID Token>`, valida o token RS256 com as chaves
   públicas oficiais do Firebase, consulta `users/{uid}` pela API REST do Firestore e só aceita `role: admin`.
+- `POST /v1/media/editorial/staging`: exige o mesmo token administrativo, `draftId` e WebP 1200 × 800 até 1 MiB; grava
+  em `editorial/staging/{draftId}/{sha256}.webp` com visibilidade privada e idempotência por conteúdo.
+- `POST /v1/media/editorial/promote`: exige o mesmo token administrativo e promove o estágio verificado para
+  `artigos/editorial/{sha256}.webp` com visibilidade pública autorizada, sem sobrescrever conteúdo divergente.
 - `GET /v1/media/artigos/{chave}`: entrega somente objetos gerados pelo Worker, com prefixo `artigos/` e metadado
   `visibility=public-authorized`. O bucket permanece privado.
 - `OPTIONS`: CORS somente para origens listadas em `ALLOWED_ORIGINS`.
