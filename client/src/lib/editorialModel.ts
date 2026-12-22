@@ -99,6 +99,9 @@ const validateFaq = (value: unknown, issues: EditorialValidationIssue[]): value 
       add(issues, `faq[${index}]`, 'deve ser uma pergunta e resposta');
       return;
     }
+    if (Object.keys(item).some((key) => key !== 'question' && key !== 'answer')) {
+      add(issues, `faq[${index}]`, 'somente pergunta e resposta são permitidas');
+    }
     validateString(item.question, `faq[${index}].question`, issues, 5, 300);
     validateString(item.answer, `faq[${index}].answer`, issues, 10, 5000);
   });
@@ -170,7 +173,10 @@ export const validateEditorialPublication = (value: unknown, documentId?: string
   const issues: EditorialValidationIssue[] = [];
   validateContent(value, issues);
   if (!isRecord(value)) return { valid: false, issues };
-  if (value.status !== 'published') add(issues, 'status', 'publicações devem estar publicadas');
+  if (value.status !== 'published' && value.status !== 'archived') add(issues, 'status', 'estado de publicação inválido');
+  if (typeof value.source_draft_id !== 'string' || value.source_draft_id.length < 1 || value.source_draft_id.length > 128) {
+    add(issues, 'source_draft_id', 'identificador do rascunho de origem inválido');
+  }
   if (typeof value.source_article_id !== 'string' || value.source_article_id.length < 1 || value.source_article_id.length > 128) {
     add(issues, 'source_article_id', 'identificador de origem inválido');
   }
@@ -183,7 +189,25 @@ export const validateEditorialPublication = (value: unknown, documentId?: string
   for (const field of ['published_at', 'reviewed_at']) {
     if (!isTimestamp(value[field])) add(issues, field, 'deve ser um timestamp do Firestore');
   }
+  if (value.status === 'archived') {
+    if (!isTimestamp(value.unpublished_at)) add(issues, 'unpublished_at', 'deve registrar a data da despublicação');
+    validateString(value.unpublished_by, 'unpublished_by', issues, 1, 128);
+  } else if (value.unpublished_at !== undefined || value.unpublished_by !== undefined) {
+    add(issues, 'unpublished_at', 'só pode existir em snapshots arquivados');
+  }
   validateString(value.reviewed_by, 'reviewedBy', issues, 1, 128);
+  if (value.legal_references !== undefined) {
+    if (!Array.isArray(value.legal_references) || value.legal_references.length > 20) add(issues, 'legal_references', 'deve conter até 20 documentos oficiais');
+    else value.legal_references.forEach((item, index) => {
+      const path = `legal_references[${index}]`;
+      if (!isRecord(item)) { add(issues, path, 'referência inválida'); return; }
+      validateString(item.id, `${path}.id`, issues, 1, 128);
+      validateString(item.title, `${path}.title`, issues, 5, 500);
+      validateString(item.issuer, `${path}.issuer`, issues, 2, 200);
+      if (typeof item.url !== 'string' || !/^https:\/\/[^\s]+\.(gov|jus|leg)\.br\//.test(item.url)) add(issues, `${path}.url`, 'URL oficial inválida');
+      if (!Array.isArray(item.snippets) || item.snippets.length > 20) add(issues, `${path}.snippets`, 'trechos inválidos');
+    });
+  }
   return { valid: issues.length === 0, issues };
 };
 

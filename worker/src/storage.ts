@@ -1,5 +1,7 @@
 import {
   ARTICLES_PREFIX,
+  EDITORIAL_PUBLIC_PREFIX,
+  EDITORIAL_STAGING_PREFIX,
   MAX_DECODE_PIXELS,
   MAX_STORED_BYTES,
   MAX_STORED_IMAGE_SIDE,
@@ -174,4 +176,98 @@ export const putArticleImage = async (
   });
   if (stored === null) throw new Error('Falha ao armazenar a imagem.');
   return key;
+};
+
+export class EditorialMediaConflictError extends Error {
+  status = 409;
+
+  constructor(message = 'Ativo editorial em conflito.') {
+    super(message);
+    this.name = 'EditorialMediaConflictError';
+  }
+}
+
+export class EditorialMediaNotFoundError extends Error {
+  status = 404;
+
+  constructor(message = 'Ativo editorial privado indisponível.') {
+    super(message);
+    this.name = 'EditorialMediaNotFoundError';
+  }
+}
+
+const EDITORIAL_DRAFT_ID_PATTERN = /^[A-Za-z0-9-]{1,128}$/;
+const EDITORIAL_STAGING_KEY_PATTERN = /^editorial\/staging\/([A-Za-z0-9-]{1,128})\/([a-f0-9]{64})\.webp$/;
+const EDITORIAL_PUBLIC_KEY_PATTERN = /^artigos\/editorial\/([a-f0-9]{64})\.webp$/;
+
+const sha256Hex = async (bytes: Uint8Array): Promise<string> =>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as BufferSource)))
+    .map((value) => value.toString(16).padStart(2, '0'))
+    .join('');
+
+export const validateEditorialImageBytes = (bytes: Uint8Array): void => {
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_STORED_BYTES) throw new MediaTooLargeError();
+  if (detectImageType(bytes) !== 'image/webp') throw new InvalidMediaError('A imagem editorial deve ser WebP.');
+  const dimensions = readImageDimensions(bytes, 'image/webp');
+  if (dimensions.width !== 1200 || dimensions.height !== 800) {
+    throw new InvalidMediaError('A imagem editorial deve medir 1200 × 800 pixels.');
+  }
+};
+
+export const stageEditorialImage = async (
+  bucket: R2BucketLike,
+  draftId: string,
+  bytes: Uint8Array,
+): Promise<{ key: string; publicKey: string; created: boolean }> => {
+  if (!EDITORIAL_DRAFT_ID_PATTERN.test(draftId)) throw new InvalidMediaError('Identificador editorial inválido.');
+  validateEditorialImageBytes(bytes);
+  const digest = await sha256Hex(bytes);
+  const key = `${EDITORIAL_STAGING_PREFIX}${draftId}/${digest}.webp`;
+  const publicKey = `${EDITORIAL_PUBLIC_PREFIX}${digest}.webp`;
+  const existing = await bucket.head(key);
+  if (existing) {
+    if (existing.customMetadata?.visibility !== 'private-editorial' || existing.customMetadata?.sha256 !== digest) {
+      throw new EditorialMediaConflictError('O ativo privado existente não corresponde ao conteúdo preparado.');
+    }
+    return { key, publicKey, created: false };
+  }
+  const stored = await bucket.put(key, bytes, {
+    httpMetadata: { contentType: 'image/webp', cacheControl: 'private, no-store' },
+    customMetadata: { visibility: 'private-editorial', purpose: 'editorial-stage', sha256: digest },
+  });
+  if (stored === null) throw new Error('Falha ao armazenar o ativo privado.');
+  return { key, publicKey, created: true };
+};
+
+export const promoteEditorialImage = async (
+  bucket: R2BucketLike,
+  key: string,
+  publicKey: string,
+): Promise<{ created: boolean }> => {
+  const stagingMatch = EDITORIAL_STAGING_KEY_PATTERN.exec(key);
+  const publicMatch = EDITORIAL_PUBLIC_KEY_PATTERN.exec(publicKey);
+  if (!stagingMatch || !publicMatch || stagingMatch[2] !== publicMatch[1]) {
+    throw new InvalidMediaError('Destino editorial inválido.');
+  }
+  const digest = publicMatch[1];
+  const existing = await bucket.head(publicKey);
+  if (existing) {
+    if (existing.customMetadata?.visibility !== 'public-authorized' || existing.customMetadata?.sha256 !== digest) {
+      throw new EditorialMediaConflictError('A chave pública já pertence a outro ativo.');
+    }
+    return { created: false };
+  }
+  const staged = await bucket.get(key);
+  if (!staged?.body || staged.customMetadata?.visibility !== 'private-editorial' || staged.customMetadata?.sha256 !== digest) {
+    throw new EditorialMediaNotFoundError('Ativo privado indisponível para retomada.');
+  }
+  const bytes = new Uint8Array(await new Response(staged.body).arrayBuffer());
+  validateEditorialImageBytes(bytes);
+  if (await sha256Hex(bytes) !== digest) throw new EditorialMediaConflictError('O conteúdo do ativo privado foi alterado.');
+  const stored = await bucket.put(publicKey, bytes, {
+    httpMetadata: { contentType: 'image/webp', cacheControl: 'public, max-age=31536000, immutable' },
+    customMetadata: { visibility: 'public-authorized', purpose: 'article-image', sha256: digest },
+  });
+  if (stored === null) throw new Error('Falha ao preparar o ativo para publicação.');
+  return { created: true };
 };

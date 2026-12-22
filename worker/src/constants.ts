@@ -6,5 +6,7 @@ export const MAX_STORED_IMAGE_SIDE = MAX_OUTPUT_SIDE;
 export const DEFAULT_CLOCK_SKEW_SECONDS = 60;
 export const DEFAULT_JWKS_CACHE_TTL_SECONDS = 60 * 60;
 export const ARTICLES_PREFIX = 'artigos/';
+export const EDITORIAL_STAGING_PREFIX = 'editorial/staging/';
+export const EDITORIAL_PUBLIC_PREFIX = 'artigos/editorial/';
 export const DEFAULT_UPLOAD_RATE_LIMIT = 20;
 export const DEFAULT_UPLOAD_RATE_WINDOW_SECONDS = 60;

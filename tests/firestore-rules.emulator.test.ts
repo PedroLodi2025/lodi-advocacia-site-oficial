@@ -30,10 +30,16 @@ import {
   getDocs,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
+  writeBatch,
 } from 'firebase/firestore';
+import { loadPublicEditorialArticle } from '../client/src/lib/editorialPublic';
+import { buildEditorialPublicationPage } from '../client/src/lib/editorialPreview';
+import { createFirestoreDraftStore } from '../client/src/lib/editorialDrafts';
 
 const PROJECT_ID = process.env.FIRESTORE_RULES_TEST_PROJECT_ID ?? 'demo-lodi-advocacia-tests';
 const FIRESTORE_HOST = '127.0.0.1';
@@ -100,8 +106,8 @@ const VALID_EDITORIAL_CONTENT = {
   },
 };
 
-const validEditorialDraft = (status: string = 'draft', revision = 1) => ({
-  ...VALID_EDITORIAL_CONTENT,
+const validEditorialDraft = (status: string = 'draft', revision = 1, overrides: Record<string, unknown> = {}) => ({
+  ...structuredClone(VALID_EDITORIAL_CONTENT),
   faq: [1, 2, 3, 4].map((index) => ({
     question: `Pergunta sintética ${index}`,
     answer: 'Resposta editorial sintética para validar o item de perguntas frequentes.',
@@ -110,17 +116,115 @@ const validEditorialDraft = (status: string = 'draft', revision = 1) => ({
   revision,
   created_at: Timestamp.fromDate(new Date('2025-01-10T10:00:00Z')),
   updated_at: Timestamp.fromDate(new Date('2025-01-10T10:00:00Z')),
+  ...(status === 'review' ? {
+    reviewed_at: Timestamp.fromDate(new Date('2025-01-10T10:00:00Z')),
+    reviewed_by: ADMIN_UID,
+  } : {}),
+  ...overrides,
 });
 
-const validEditorialPublication = (version = 1) => ({
-  ...VALID_EDITORIAL_CONTENT,
-  status: 'published',
-  source_article_id: 'synthetic-source-001',
-  publication_version: version,
-  published_at: Timestamp.fromDate(new Date('2025-01-10T10:00:00Z')),
-  reviewed_at: Timestamp.fromDate(new Date('2025-01-10T10:00:00Z')),
-  reviewed_by: ADMIN_UID,
+const editorialDraftWithSlug = (slug: string, status = 'draft', revision = 1, overrides: Record<string, unknown> = {}) => {
+  const draft = validEditorialDraft(status, revision, overrides);
+  return { ...draft, slug, seo: { ...draft.seo, canonical_path: `/artigos/${slug}` } };
+};
+
+const localEditorialDraft = (slug: string) => {
+  const localImage = { ...VALID_EDITORIAL_IMAGE, src: '/__editorial_media__/ficticia.webp' };
+  return editorialDraftWithSlug(slug, 'review', 1, {
+    hero: { ...localImage, mode: 'category-banner' },
+    blocks: VALID_EDITORIAL_CONTENT.blocks.map((block) => ({ ...block, image: localImage })),
+    seo: { ...VALID_EDITORIAL_CONTENT.seo, canonical_path: `/artigos/${slug}`, og_image: localImage },
+  });
+};
+
+const durableEditorialDraft = (draft: Record<string, any>, digit = 'a') => {
+  const promoted = (asset: Record<string, any>) => ({
+    ...asset,
+    kind: 'r2',
+    src: `https://media.lodiadvocacia.com.br/v1/media/artigos/editorial/${digit.repeat(64)}.webp`,
+  });
+  return {
+    ...draft,
+    hero: promoted(draft.hero),
+    blocks: draft.blocks.map((block: Record<string, any>) => ({ ...block, image: promoted(block.image) })),
+    seo: { ...draft.seo, og_image: promoted(draft.seo.og_image) },
+  };
+};
+
+const publishWithPromotion = (
+  db: any,
+  draftId: string,
+  promoted: Record<string, any>,
+  publicationOverrides: Record<string, unknown> = {},
+) => runTransaction(db, async (transaction) => {
+  const draftReference = doc(db, 'editorial_articles', draftId);
+  const current = await transaction.get(draftReference);
+  if (!current.exists()) throw new Error('Test draft missing');
+  transaction.update(draftReference, {
+    hero: promoted.hero,
+    blocks: promoted.blocks,
+    seo: promoted.seo,
+    updated_at: Timestamp.now(),
+  });
+  transaction.set(
+    doc(db, 'editorial_publications', promoted.slug),
+    validEditorialPublication(draftId, promoted, publicationOverrides),
+  );
 });
+
+const validEditorialPublication = (draftId: string, draft: Record<string, any>, overrides: Record<string, unknown> = {}) => ({
+  schema_version: draft.schema_version,
+  title: draft.title,
+  category_id: draft.category_id,
+  summary: draft.summary,
+  slug: draft.slug,
+  hero: draft.hero,
+  blocks: draft.blocks,
+  faq: draft.faq,
+  seo: draft.seo,
+  status: 'published',
+  source_draft_id: draftId,
+  source_article_id: (draft.legacy_article_id as string | undefined) ?? draftId,
+  publication_version: draft.revision,
+  published_at: draft.reviewed_at,
+  reviewed_at: draft.reviewed_at,
+  reviewed_by: draft.reviewed_by,
+  ...overrides,
+});
+
+const publishApprovedDraft = (
+  db: any,
+  draftId: string,
+  options: {
+    publicationPath?: string;
+    reviewer?: string;
+    revision?: number;
+    publicationOverrides?: Record<string, unknown>;
+    removePublicationFields?: string[];
+  } = {},
+) => runTransaction(db, async (transaction) => {
+  const draftReference = doc(db, 'editorial_articles', draftId);
+  const previousDraft = await transaction.get(draftReference);
+  if (!previousDraft.exists()) throw new Error('Test draft missing');
+  const reviewer = options.reviewer ?? ADMIN_UID;
+  const reviewedAt = Timestamp.fromDate(new Date('2025-01-10T10:00:00Z'));
+  const approvedDraft = {
+    ...previousDraft.data(),
+    status: 'review',
+    revision: options.revision ?? previousDraft.data().revision,
+    reviewed_at: reviewedAt,
+    reviewed_by: reviewer,
+  };
+  transaction.set(draftReference, approvedDraft);
+}).then(() => runTransaction(db, async (transaction) => {
+  const draftReference = doc(db, 'editorial_articles', draftId);
+  const previousDraft = await transaction.get(draftReference);
+  if (!previousDraft.exists()) throw new Error('Test draft missing');
+  const approvedDraft = previousDraft.data();
+  const publication: Record<string, unknown> = validEditorialPublication(draftId, approvedDraft, options.publicationOverrides);
+  for (const field of options.removePublicationFields ?? []) delete publication[field];
+  transaction.set(doc(db, 'editorial_publications', options.publicationPath ?? approvedDraft.slug), publication);
+}));
 
 let testEnv: RulesTestEnvironment;
 
@@ -402,12 +506,15 @@ describe('S6-D-B — Regras das coleções editoriais no Emulator Suite', () => 
 
   it('permite exclusão somente do rascunho autorizado e não afeta publicações', async () => {
     const draft = doc(adminDb(), 'editorial_articles', 'rascunho-para-exclusao');
-    await assertSucceeds(setDoc(draft, validEditorialDraft()));
+    await assertSucceeds(setDoc(draft, editorialDraftWithSlug('publicacao-preservada')));
     await assertFails(deleteDoc(doc(userDb(), 'editorial_articles', 'rascunho-para-exclusao')));
     await assertSucceeds(deleteDoc(draft));
 
     const publication = doc(adminDb(), 'editorial_publications', 'publicacao-preservada');
-    await assertSucceeds(setDoc(publication, { ...validEditorialPublication(1), slug: 'publicacao-preservada' }));
+    const publicationDraft = doc(adminDb(), 'editorial_articles', 'origem-publicacao-preservada');
+    await assertSucceeds(setDoc(publicationDraft, editorialDraftWithSlug('publicacao-preservada')));
+    await assertSucceeds(publishApprovedDraft(adminDb(), 'origem-publicacao-preservada'));
+    await assertFails(deleteDoc(publication));
     await assertFails(deleteDoc(doc(userDb(), 'editorial_publications', 'publicacao-preservada')));
     await assertSucceeds(getDoc(publication));
   });
@@ -467,35 +574,384 @@ describe('S6-D-B — Regras das coleções editoriais no Emulator Suite', () => 
     await assertFails(setDoc(doc(adminDb(), 'editorial_articles', 'bloco-invalido'), invalidNestedBlock));
   });
 
-  it('mantém publicações independentes e limita leitura pública a snapshots aprovados', async () => {
-    const publication = doc(adminDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug);
-    await assertSucceeds(setDoc(publication, validEditorialPublication(1)));
-    await assertSucceeds(getDoc(doc(anonDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug)));
-    await assertSucceeds(getDoc(doc(userDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug)));
-
-    await testEnv.withSecurityRulesDisabled(async (context) => {
-      await setDoc(
-        doc(context.firestore(), 'editorial_publications', 'snapshot-nao-publicado'),
-        { ...validEditorialPublication(1), slug: 'snapshot-nao-publicado', status: 'draft' },
-      );
-    });
-    await assertFails(getDoc(doc(anonDb(), 'editorial_publications', 'snapshot-nao-publicado')));
-
-    // O slug é a chave do documento: não há segunda publicação para o mesmo
-    // slug em outro caminho, e a versão precisa avançar monotonicamente.
-    await assertFails(setDoc(
-      doc(adminDb(), 'editorial_publications', 'outro-id'),
-      validEditorialPublication(2),
-    ));
-    await assertFails(updateDoc(publication, { ...validEditorialPublication(1) }));
-    await assertSucceeds(updateDoc(publication, { ...validEditorialPublication(2) }));
+  // Caracterização explícita de uma lacuna, não testes de proteção concluída.
+  it('FIX-02: documenta a brecha de FAQs inválidas em escritas administrativas diretas', async () => {
+    const db = adminDb();
+    const invalid: unknown[] = [42, null, [], 'texto', {},
+      { question: 'Pergunta válida' }, { answer: 'Resposta suficientemente longa' },
+      { question: 'Pergunta válida', answer: 'Resposta suficientemente longa', extra: true },
+      { question: 42, answer: 'Resposta suficientemente longa' },
+      { question: 'Pergunta válida', answer: false },
+      { question: 'abcd', answer: 'Resposta suficientemente longa' },
+      { question: 'P'.repeat(301), answer: 'Resposta suficientemente longa' },
+      { question: 'Pergunta válida', answer: 'R'.repeat(9) },
+      { question: 'Pergunta válida', answer: 'R'.repeat(5001) },
+      { question: ' '.repeat(5), answer: 'Resposta suficientemente longa' },
+      { question: ' abc ', answer: 'Resposta suficientemente longa' },
+      { question: 'Pergunta válida', answer: ' '.repeat(10) },
+    ];
+    for (const [index, item] of invalid.entries()) {
+      const id = `faq-invalida-${index}`;
+      const slug = `faq-invalida-${index}`;
+      const ref = doc(db, 'editorial_articles', id);
+      if (Array.isArray(item)) {
+        // Limite nativo do Firestore, antes da avaliação das regras.
+        await assert.rejects(async () => setDoc(ref, editorialDraftWithSlug(slug, 'draft', 1, { faq: [item] })), /Nested arrays/);
+        continue;
+      }
+      await assertSucceeds(setDoc(ref, editorialDraftWithSlug(slug, 'draft', 1, { faq: [item] })));
+      // O erro também escapa pela edição de uma revisão existente.
+      await assertSucceeds(updateDoc(ref, { faq: [item, item], revision: 2 }));
+      await assertSucceeds(publishApprovedDraft(db, id));
+      const snapshot = await getDoc(doc(anonDb(), 'editorial_publications', slug));
+      assert.deepEqual(snapshot.data()?.faq, [item, item]);
+    }
   });
 
-  it('rejeita publicação não aprovada e preserva a coleção articles legada', async () => {
-    await assertFails(setDoc(
-      doc(adminDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug),
-      { ...validEditorialPublication(1), status: 'draft' },
-    ));
+  it('FIX-02: confirma a brecha no último item de uma lista de 20', async () => {
+    const db = adminDb();
+    const id = 'faq-vinte-com-item-invalido';
+    const faq: unknown[] = Array.from({ length: 20 }, () => ({
+      question: 'P'.repeat(300), answer: 'R'.repeat(5000),
+    }));
+    faq[19] = 42;
+    await assertSucceeds(setDoc(doc(db, 'editorial_articles', id), validEditorialDraft('draft', 1, { faq })));
+    await assertSucceeds(publishApprovedDraft(db, id));
+    const snapshot = await getDoc(doc(anonDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug));
+    assert.equal(snapshot.data()?.faq[19], 42);
+  });
+
+  it('isola fixtures: uma imagem inválida não contamina os próximos rascunhos', () => {
+    const invalid = validEditorialDraft();
+    invalid.blocks[0].image.alt = '';
+    invalid.hero.alt = '';
+    invalid.seo.title = '';
+    const next = validEditorialDraft();
+    assert.equal(next.blocks[0].image.alt, VALID_EDITORIAL_IMAGE.alt);
+    assert.equal(next.hero.alt, VALID_EDITORIAL_CONTENT.hero.alt);
+    assert.equal(next.seo.title, VALID_EDITORIAL_CONTENT.seo.title);
+  });
+
+  it('cria, atualiza, aprova e publica os limites máximos sem estourar expressões', async () => {
+    const db = adminDb();
+    const id = 'limites-formulario';
+    const draft = validEditorialDraft('draft', 1, {
+      title: 'T'.repeat(180), summary: 'R'.repeat(500), slug: 's'.repeat(120),
+      hero: { ...VALID_EDITORIAL_CONTENT.hero, alt: 'A'.repeat(300) },
+      blocks: [1, 2, 3].map(() => ({
+        subtitle: 'S'.repeat(160), text: 'C'.repeat(12000),
+        image: { ...VALID_EDITORIAL_IMAGE, alt: 'A'.repeat(300) },
+      })),
+      faq: Array.from({ length: 20 }, () => ({ question: 'P'.repeat(300), answer: 'R'.repeat(5000) })),
+      seo: { title: 'T'.repeat(180), description: 'D'.repeat(320),
+        canonical_path: '/artigos/' + 's'.repeat(120), og_image: VALID_EDITORIAL_IMAGE },
+    });
+    const ref = doc(db, 'editorial_articles', id);
+    await assertSucceeds(setDoc(ref, draft));
+    await assertSucceeds(updateDoc(ref, { title: 'N'.repeat(180), revision: 2 }));
+    await assertSucceeds(publishApprovedDraft(db, id));
+    const snapshot = await assertSucceeds(getDoc(doc(anonDb(), 'editorial_publications', draft.slug)));
+    assert.equal(snapshot.data()?.publication_version, 2);
+    assert.equal(snapshot.data()?.faq.length, 20);
+    const publicationRef = doc(db, 'editorial_publications', draft.slug);
+    await assertFails(updateDoc(publicationRef, { status: 'archived', unpublished_at: Timestamp.now(), unpublished_by: OTHER_UID }));
+    await assertSucceeds(updateDoc(publicationRef, { status: 'archived', unpublished_at: Timestamp.now(), unpublished_by: ADMIN_UID }));
+    await assertFails(getDoc(doc(anonDb(), 'editorial_publications', draft.slug)));
+    await assertFails(deleteDoc(publicationRef));
+    await assertFails(updateDoc(ref, { title: 'N'.repeat(181), revision: 3 }));
+    await assertFails(updateDoc(ref, { category_id: 'inexistente', revision: 3 }));
+    await assertFails(updateDoc(ref, { internal_prompt: 'indevido', revision: 3 }));
+    await assertFails(updateDoc(doc(userDb(), 'editorial_articles', id), { revision: 3 }));
+  });
+
+  it('nega alteração de conteúdo na mesma revisão, regressão de revisão e aprovação com campo excedente', async () => {
+    const db = adminDb();
+    const ref = doc(db, 'editorial_articles', 'revisao-protegida');
+    await assertSucceeds(setDoc(ref, validEditorialDraft()));
+    await assertFails(updateDoc(ref, { title: 'Título trocado sem nova revisão' }));
+    for (const tampered of [
+      { hero: { ...VALID_EDITORIAL_CONTENT.hero, alt: '' } },
+      { blocks: [{ ...VALID_EDITORIAL_CONTENT.blocks[0], text: '' }] },
+      { faq: [] },
+      { seo: { ...VALID_EDITORIAL_CONTENT.seo, canonical_path: '/artigos/falso' } },
+    ]) await assertFails(updateDoc(ref, tampered));
+    await assertSucceeds(updateDoc(ref, { revision: 2, title: 'Título novo com revisão incrementada' }));
+    await assertFails(updateDoc(ref, { revision: 1 }));
+    await assertFails(updateDoc(ref, { status: 'review', reviewed_by: ADMIN_UID,
+      reviewed_at: Timestamp.now(), internal_prompt: 'indevido' }));
+    await assertFails(updateDoc(ref, { status: 'review', reviewed_by: OTHER_UID, reviewed_at: Timestamp.now() }));
+    await assertFails(updateDoc(ref, { status: 'published', revision: 3 }));
+    await assertSucceeds(publishApprovedDraft(db, ref.id));
+  });
+
+  it('preserva todas as transições de estado do contrato editorial', async () => {
+    const transitions: Record<string, string[]> = {
+      draft: ['draft', 'review', 'archived'], review: ['review', 'draft', 'scheduled', 'archived'],
+      scheduled: ['scheduled', 'published', 'review', 'archived'],
+      published: ['published', 'archived'], archived: ['archived', 'draft'],
+    };
+    for (const from of Object.keys(transitions)) for (const to of Object.keys(transitions)) {
+      const ref = doc(adminDb(), 'editorial_articles', `estado-${from}-${to}`);
+      await assertSucceeds(setDoc(ref, validEditorialDraft(from)));
+      const update = updateDoc(ref, validEditorialDraft(to, 2));
+      if (transitions[from].includes(to)) await assertSucceeds(update);
+      else await assertFails(update);
+    }
+  });
+
+  it('nega snapshot obsoleto inclusive quando o rascunho muda no mesmo lote', async () => {
+    const db = adminDb();
+    const id = 'revisao-no-lote';
+    const original = validEditorialDraft('review');
+    await assertSucceeds(setDoc(doc(db, 'editorial_articles', id), original));
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'editorial_articles', id), { status: 'draft', revision: 2 });
+    batch.set(doc(db, 'editorial_publications', original.slug), validEditorialPublication(id, original));
+    await assertFails(batch.commit());
+    assert.equal((await getDoc(doc(db, 'editorial_articles', id))).data()?.revision, 1);
+  });
+
+  it('publica atomicamente o conteúdo e a revisão exata aprovada pelo administrador', async () => {
+    const draftId = 'origem-transacional';
+    const draft = doc(adminDb(), 'editorial_articles', draftId);
+    const publication = doc(adminDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug);
+    await assertSucceeds(setDoc(draft, validEditorialDraft()));
+    await assertSucceeds(publishApprovedDraft(adminDb(), draftId));
+    const published = await assertSucceeds(getDoc(publication));
+    assert.equal(published.data()?.source_draft_id, draftId);
+    assert.equal(published.data()?.publication_version, 1);
+    assert.equal(published.data()?.reviewed_by, ADMIN_UID);
+    assert.equal((await assertSucceeds(getDoc(doc(anonDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug)))).data()?.status, 'published');
+    await assertSucceeds(getDoc(doc(userDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug)));
+
+    await assertFails(setDoc(doc(adminDb(), 'editorial_publications', 'publicacao-direta-sem-draft'), {
+      ...VALID_EDITORIAL_CONTENT,
+      status: 'published',
+      source_draft_id: 'nao-existe',
+      source_article_id: 'nao-existe',
+      publication_version: 1,
+      published_at: Timestamp.now(),
+      reviewed_at: Timestamp.now(),
+      reviewed_by: ADMIN_UID,
+    }));
+  });
+
+  it('persiste, publica e arquiva pelo contrato Firestore no emulador isolado', async () => {
+    const store = createFirestoreDraftStore(adminDb() as never);
+    const draft = validEditorialDraft('draft', 1, {
+      slug: 'fluxo-store-producao-simulado',
+      seo: { ...VALID_EDITORIAL_CONTENT.seo, canonical_path: '/artigos/fluxo-store-producao-simulado' },
+    });
+    const id = await store.create(draft as never);
+    const loaded = await store.get(id);
+    assert.ok(loaded);
+    const { id: _id, ...current } = loaded;
+    await store.update(id, { ...current, title: 'Análise revisada de bloqueios em contas bancárias', revision: 2 } as never);
+    const publication = await store.publish(id, ADMIN_UID);
+    assert.equal(publication.status, 'published');
+    assert.equal(publication.publication_version, 2);
+    const publicSnapshot = await assertSucceeds(getDoc(doc(anonDb(), 'editorial_publications', publication.slug)));
+    assert.equal(publicSnapshot.data()?.status, 'published');
+
+    const archived = await store.archive(publication.slug, ADMIN_UID);
+    assert.equal(archived.status, 'archived');
+    assert.equal(archived.unpublished_by, ADMIN_UID);
+    await assertFails(getDoc(doc(anonDb(), 'editorial_publications', publication.slug)));
+    const listed = await store.listPublications();
+    assert.equal(listed.find((item) => item.id === publication.slug)?.status, 'archived');
+  });
+
+  it('promove ativos locais para URLs duráveis do Worker na mesma revisão e publica o snapshot', async () => {
+    const draftId = 'draft-durable';
+    const slug = 'publicacao-duravel';
+    const local = localEditorialDraft(slug);
+    await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', draftId), local));
+    const durable = durableEditorialDraft(local);
+    await assertSucceeds(publishWithPromotion(adminDb(), draftId, durable));
+    const published = await assertSucceeds(getDoc(doc(anonDb(), 'editorial_publications', slug)));
+    assert.equal(published.data()?.hero.src, durable.hero.src);
+    assert.equal(published.data()?.hero.kind, 'r2');
+    assert.equal(published.data()?.blocks[0].image.src, durable.blocks[0].image.src);
+    assert.equal(published.data()?.seo.og_image.src, durable.seo.og_image.src);
+    assert.equal(published.data()?.blocks[0].image.alt, local.blocks[0].image.alt);
+    const draft = await assertSucceeds(getDoc(doc(adminDb(), 'editorial_articles', draftId)));
+    assert.equal(draft.data()?.hero.src, durable.hero.src);
+    assert.equal(draft.data()?.revision, local.revision);
+    assert.equal(draft.data()?.reviewed_by, ADMIN_UID);
+  });
+
+  it('promove ativos locais no payload máximo sem estourar o orçamento de expressões', async () => {
+    const slug = 's'.repeat(120);
+    const draftId = 'draft-durable-maximo';
+    const localImage = { ...VALID_EDITORIAL_IMAGE, src: '/__editorial_media__/ficticia.webp', alt: 'A'.repeat(300) };
+    const local = validEditorialDraft('review', 1, {
+      title: 'T'.repeat(180), summary: 'R'.repeat(500), slug,
+      hero: { ...localImage, mode: 'category-banner' },
+      blocks: [1, 2, 3].map(() => ({ subtitle: 'S'.repeat(160), text: 'C'.repeat(12000), image: localImage })),
+      faq: Array.from({ length: 20 }, () => ({ question: 'P'.repeat(300), answer: 'R'.repeat(5000) })),
+      seo: {
+        title: 'T'.repeat(180), description: 'D'.repeat(320),
+        canonical_path: `/artigos/${slug}`, og_image: localImage,
+      },
+    });
+    await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', draftId), local));
+    const durable = durableEditorialDraft(local);
+    await assertSucceeds(publishWithPromotion(adminDb(), draftId, durable));
+    const snapshot = await assertSucceeds(getDoc(doc(anonDb(), 'editorial_publications', slug)));
+    assert.equal(snapshot.data()?.hero.src, durable.hero.src);
+    assert.equal(snapshot.data()?.faq.length, 20);
+  });
+
+  it('nega promoção de ativo com URL inválida ou alteração de conteúdo/atributos', async () => {
+    const invalidPromotions: Array<{ name: string; mutate: (durable: Record<string, any>) => void }> = [
+      { name: 'dominio', mutate: (durable) => { durable.hero.src = 'https://exemplo.test/v1/media/artigos/editorial/' + 'a'.repeat(64) + '.webp'; } },
+      { name: 'formato-url', mutate: (durable) => { durable.hero.src = 'https://media.lodiadvocacia.com.br/v1/media/artigos/editorial/ficticia.webp'; } },
+      { name: 'kind-local', mutate: (durable) => { durable.hero.kind = 'local'; } },
+      { name: 'alt', mutate: (durable) => { durable.blocks[0].image.alt = 'Texto alternativo adulterado'; } },
+      { name: 'texto', mutate: (durable) => { durable.blocks[0].text = 'Texto adulterado durante a promoção do ativo local.'; } },
+      { name: 'og-ausente', mutate: (durable) => { delete durable.seo.og_image; } },
+    ];
+    for (const invalid of invalidPromotions) {
+      const slug = `publicacao-duravel-invalida-${invalid.name}`;
+      const draftId = `draft-durable-${invalid.name}`;
+      const local = localEditorialDraft(slug);
+      await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', draftId), local));
+      const durable = durableEditorialDraft(local);
+      invalid.mutate(durable);
+      await assertFails(publishWithPromotion(adminDb(), draftId, durable));
+    }
+
+    const slug = 'publicacao-duravel-origem-catalogo';
+    const draftId = 'draft-durable-catalogo';
+    const local = localEditorialDraft(slug);
+    local.blocks[1].image.src = '/images/legal/topics/bancario/bloqueio-valores.webp';
+    await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', draftId), local));
+    const durable = durableEditorialDraft(local);
+    await assertFails(publishWithPromotion(adminDb(), draftId, durable));
+  });
+
+  it('nega snapshots inválidos, campos ausentes e campos excedentes', async () => {
+    const invalidSnapshots: Array<{ name: string; override?: Record<string, unknown>; remove?: string[] }> = [
+      { name: 'titulo', override: { title: '' } },
+      { name: 'resumo', override: { summary: 'curto' } },
+      { name: 'area', override: { category_id: 'inventada' } },
+      { name: 'banner', override: { hero: { ...VALID_EDITORIAL_CONTENT.hero, alt: '', width: 900 } } },
+      { name: 'bloco', override: { blocks: [{ ...VALID_EDITORIAL_CONTENT.blocks[0], text: 'curto' }, ...VALID_EDITORIAL_CONTENT.blocks.slice(1)] } },
+      { name: 'imagem-bloco', override: { blocks: [{ ...VALID_EDITORIAL_CONTENT.blocks[0], image: { ...VALID_EDITORIAL_IMAGE, watermarked: false } }, ...VALID_EDITORIAL_CONTENT.blocks.slice(1)] } },
+      { name: 'faq', override: { faq: [{ question: 'x', answer: '' }] } },
+      { name: 'seo', override: { seo: { ...VALID_EDITORIAL_CONTENT.seo, canonical_path: '/artigos/outro-slug' } } },
+      { name: 'slug', override: { slug: 'Slug Inválido' } },
+      { name: 'campo-extra', override: { internal_prompt: 'não permitido' } },
+      { name: 'campo-obrigatorio-ausente', remove: ['summary'] },
+    ];
+
+    for (const invalid of invalidSnapshots) {
+      const draftId = `draft-invalid-${invalid.name}`;
+      await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', draftId), validEditorialDraft()));
+      await assertFails(publishApprovedDraft(adminDb(), draftId, {
+        publicationOverrides: invalid.override,
+        removePublicationFields: invalid.remove,
+      }));
+    }
+  });
+
+  it('rejeita autoria manipulada, revisão obsoleta e tentativa de usar slug ocupado por outro rascunho', async () => {
+    const slug = VALID_EDITORIAL_CONTENT.slug;
+    const firstDraftId = 'draft-slug-owner';
+    await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', firstDraftId), validEditorialDraft()));
+    await assertSucceeds(publishApprovedDraft(adminDb(), firstDraftId));
+
+    const forgedDraftId = 'draft-forged-reviewer';
+    await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', forgedDraftId), editorialDraftWithSlug('slug-forged-reviewer')));
+    await assertFails(publishApprovedDraft(adminDb(), forgedDraftId, { reviewer: OTHER_UID }));
+
+    const staleDraftId = 'draft-stale-revision';
+    await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', staleDraftId), editorialDraftWithSlug('slug-stale-revision')));
+    await assertFails(publishApprovedDraft(adminDb(), staleDraftId, { publicationOverrides: { publication_version: 2 } }));
+
+    const collisionDraftId = 'draft-collision';
+    await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', collisionDraftId), editorialDraftWithSlug(slug)));
+    await assertFails(publishApprovedDraft(adminDb(), collisionDraftId));
+    const existing = await assertSucceeds(getDoc(doc(anonDb(), 'editorial_publications', slug)));
+    assert.equal(existing.data()?.source_draft_id, firstDraftId);
+
+    const unauthorizedDraftId = 'draft-unauthorized-publication';
+    await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', unauthorizedDraftId), editorialDraftWithSlug('slug-unauthorized-publication')));
+    await assertFails(publishApprovedDraft(userDb(), unauthorizedDraftId));
+  });
+
+  it('publica referências selecionadas somente com snapshot aprovado e limita o campo no contrato', async () => {
+    const draftId = 'draft-com-referencias';
+    const slug = 'publicacao-com-referencias';
+    await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', draftId), editorialDraftWithSlug(slug)));
+    await assertFails(getDoc(doc(anonDb(), 'editorial_articles', draftId)));
+    await assertFails(getDoc(doc(anonDb(), 'editorial_publications', slug)));
+    const reference = {
+      id: 'ref-1', documentId: 'documento-oficial-1', title: 'Documento oficial sintético',
+      issuer: 'Órgão público', url: 'https://www.planalto.gov.br/ccivil_03/teste',
+      publishedAt: '2025-01-01', snippets: [{ locator: 'art. 1', excerpt: 'Trecho sintético.' }],
+    };
+    await assertSucceeds(publishApprovedDraft(adminDb(), draftId, { publicationOverrides: { legal_references: [reference] } }));
+    const published = await assertSucceeds(getDoc(doc(anonDb(), 'editorial_publications', slug)));
+    assert.equal(published.data()?.legal_references?.[0].documentId, 'documento-oficial-1');
+    const listed = await assertSucceeds(getDocs(query(collection(anonDb(), 'editorial_publications'), where('status', '==', 'published'))));
+    assert.deepEqual(listed.docs.map((item) => item.id), [slug]);
+    const loaded = await loadPublicEditorialArticle(true, slug, async (requestedSlug) => {
+      const snapshot = await getDoc(doc(anonDb(), 'editorial_publications', requestedSlug));
+      return snapshot.data();
+    }, async () => [], async () => true);
+    assert.equal(buildEditorialPublicationPage(loaded!).researchReferences?.[0].label, 'Documento oficial sintético');
+
+    for (const [suffix, invalid] of [['tipo', 'inválido'], ['limite', Array(21).fill(reference)]] as const) {
+      const otherId = `draft-referencias-${suffix}`;
+      await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', otherId), editorialDraftWithSlug(`publicacao-referencias-${suffix}`)));
+      await assertFails(publishApprovedDraft(adminDb(), otherId, { publicationOverrides: { legal_references: invalid } }));
+    }
+  });
+
+  it('mantém estados intermediários privados, nega exclusão e permite despublicação lógica controlada', async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      for (const status of ['draft', 'review', 'scheduled', 'archived']) {
+        await setDoc(doc(context.firestore(), 'editorial_publications', `snapshot-${status}`), {
+          ...VALID_EDITORIAL_CONTENT,
+          status,
+        });
+      }
+    });
+    for (const status of ['draft', 'review', 'scheduled', 'archived']) {
+      await assertFails(getDoc(doc(anonDb(), 'editorial_publications', `snapshot-${status}`)));
+      await assertFails(getDoc(doc(userDb(), 'editorial_publications', `snapshot-${status}`)));
+    }
+
+    const draftId = 'draft-para-arquivar';
+    await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', draftId), validEditorialDraft()));
+    await assertSucceeds(publishApprovedDraft(adminDb(), draftId));
+    const publication = doc(adminDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug);
+    await assertFails(deleteDoc(publication));
+    await assertSucceeds(updateDoc(publication, {
+      status: 'archived',
+      unpublished_at: Timestamp.now(),
+      unpublished_by: ADMIN_UID,
+    }));
+    await assertFails(getDoc(doc(anonDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug)));
+    await assertSucceeds(getDoc(publication));
+    await assertFails(deleteDoc(publication));
+  });
+
+  it('preserva a coleção articles legada e permite atualizar a publicação só com nova revisão aprovada', async () => {
+    const draftId = 'draft-publication-versioning';
+    const draftReference = doc(adminDb(), 'editorial_articles', draftId);
+    await assertSucceeds(setDoc(draftReference, validEditorialDraft()));
+    await assertSucceeds(publishApprovedDraft(adminDb(), draftId));
+    await assertFails(updateDoc(doc(adminDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug), {
+      ...validEditorialPublication(draftId, validEditorialDraft('review', 1)),
+      publication_version: 1,
+    }));
+
+    await assertSucceeds(updateDoc(draftReference, validEditorialDraft('draft', 2)));
+    await assertSucceeds(publishApprovedDraft(adminDb(), draftId, { revision: 2 }));
+    const publication = await assertSucceeds(getDoc(doc(anonDb(), 'editorial_publications', VALID_EDITORIAL_CONTENT.slug)));
+    assert.equal(publication.data()?.publication_version, 2);
     await assertSucceeds(getDoc(doc(anonDb(), 'articles', 'artigo-publico')));
     await assertSucceeds(updateDoc(doc(adminDb(), 'articles', 'artigo-publico'), { title: 'Título legado revisado' }));
   });

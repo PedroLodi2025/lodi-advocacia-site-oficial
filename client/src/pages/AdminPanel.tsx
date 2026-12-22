@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
 import { Plus, Edit, Trash2, Users, FileText, ImageOff, LogOut } from 'lucide-react';
+import { formatArticleDate } from '@/lib/articleDates';
 import { getArticles, createArticle, updateArticle, deleteArticle, Article } from '@/lib/articles';
 import ArticleImageUpload from '@/components/admin/ArticleImageUpload';
 import EditorialEditor from '@/components/admin/EditorialEditor';
@@ -468,7 +469,7 @@ const AdminPanel = () => {
                                       {article.category}
                                     </Badge>
                                     <span className="text-xs text-muted-foreground">
-                                      {new Date(article.date).toLocaleDateString('pt-BR')}
+                                      {formatArticleDate(article)}
                                     </span>
                                   </div>
                                 </div>

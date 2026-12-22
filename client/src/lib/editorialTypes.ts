@@ -90,10 +90,23 @@ export interface EditorialArticleDraft extends EditorialContent {
 }
 
 export interface EditorialPublication extends EditorialContent {
-  status: 'published';
+  status: 'published' | 'archived';
+  /** Documento administrativo que identifica a revisão aprovada de origem. */
+  source_draft_id: string;
   source_article_id: string;
   publication_version: number;
   published_at: EditorialTimestamp;
   reviewed_at: EditorialTimestamp;
   reviewed_by: string;
+  legal_references?: Array<{
+    id: string;
+    documentId: string;
+    title: string;
+    issuer: string;
+    url: string;
+    publishedAt: string | null;
+    snippets: Array<{ locator: string; excerpt: string }>;
+  }>;
+  unpublished_at?: EditorialTimestamp;
+  unpublished_by?: string;
 }

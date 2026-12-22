@@ -348,31 +348,105 @@ export class LocalAiApi {
   }
 }
 
-export const verifyDemoAdminToken = async (idToken: string, fetchImpl: typeof fetch = fetch): Promise<boolean> => {
-  const authUrl = 'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:lookup?key=demo-api-key';
-  const authResponse = await fetchImpl(authUrl, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(3000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }) });
-  if (!authResponse.ok) return false;
-  const authPayload = await authResponse.json() as { users?: Array<{ localId?: string; email?: string }> };
-  const user = authPayload.users?.[0];
-  if (!user?.localId || !user.email?.endsWith('@demo.test')) return false;
-  const profileUrl = `http://127.0.0.1:8085/v1/projects/demo-lodi-advocacia/databases/(default)/documents/users/${encodeURIComponent(user.localId)}`;
-  const profile = await fetchImpl(profileUrl, { redirect: 'error', signal: AbortSignal.timeout(3000), headers: { Authorization: `Bearer ${idToken}` } });
-  if (!profile.ok) return false;
-  const profilePayload = await profile.json() as { fields?: { role?: { stringValue?: string } } };
-  return profilePayload.fields?.role?.stringValue === 'admin';
+export type EditorialAiAuthMode = 'emulator' | 'production';
+
+export interface EditorialAiAuthConfig {
+  mode: EditorialAiAuthMode;
+  projectId: string;
+  apiKey: string;
+  valid: boolean;
+}
+
+export const resolveEditorialAiAuthConfig = (env: NodeJS.ProcessEnv = process.env): EditorialAiAuthConfig => {
+  const rawMode = env.EDITORIAL_AI_AUTH_MODE?.trim();
+  if (!rawMode || rawMode === 'emulator') {
+    return { mode: 'emulator', projectId: 'demo-lodi-advocacia', apiKey: 'demo-api-key', valid: true };
+  }
+  if (rawMode === 'production') {
+    const projectId = env.FIREBASE_PROJECT_ID?.trim() || '';
+    const apiKey = env.FIREBASE_API_KEY?.trim() || '';
+    return { mode: 'production', projectId, apiKey, valid: Boolean(projectId && apiKey) };
+  }
+  return { mode: 'emulator', projectId: '', apiKey: '', valid: false };
 };
+
+export const verifyEditorialAdminToken = async (
+  idToken: string,
+  config: EditorialAiAuthConfig,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> => {
+  if (!idToken || !config.valid) return false;
+  const firestoreOrigin = config.mode === 'production' ? 'https://firestore.googleapis.com' : 'http://127.0.0.1:8085';
+  try {
+    const authUrl = config.mode === 'production'
+      ? `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(config.apiKey)}`
+      : `http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(config.apiKey)}`;
+    const authResponse = await fetchImpl(authUrl, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(3000),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken }),
+    });
+    if (!authResponse.ok) return false;
+    const authPayload = await authResponse.json() as { users?: Array<{ localId?: string; email?: string }> };
+    const user = authPayload.users?.[0];
+    if (!user?.localId) return false;
+    if (config.mode === 'emulator' && !user.email?.endsWith('@demo.test')) return false;
+    const profileUrl = `${firestoreOrigin}/v1/projects/${encodeURIComponent(config.projectId)}/databases/(default)/documents/users/${encodeURIComponent(user.localId)}`;
+    const profile = await fetchImpl(profileUrl, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(3000),
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!profile.ok) return false;
+    const profilePayload = await profile.json() as { fields?: { role?: { stringValue?: string } } };
+    return profilePayload.fields?.role?.stringValue === 'admin';
+  } catch {
+    return false;
+  }
+};
+
+export const verifyEditorialSessionProof = async (
+  refreshToken: string,
+  idToken: string,
+  config: EditorialAiAuthConfig,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> => {
+  if (!refreshToken || !idToken || !config.valid) return false;
+  const tokenUrl = config.mode === 'production'
+    ? `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(config.apiKey)}`
+    : `http://127.0.0.1:9099/securetoken.googleapis.com/v1/token?key=${encodeURIComponent(config.apiKey)}`;
+  try {
+    const response = await fetchImpl(tokenUrl, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(3000),
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken }),
+    });
+    if (!response.ok) return false;
+    const session = await response.json() as { user_id?: unknown };
+    const parts = idToken.split('.');
+    if (parts.length !== 3) return false;
+    const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+      sub?: unknown;
+      aud?: unknown;
+      exp?: unknown;
+    };
+    return typeof session.user_id === 'string'
+      && session.user_id === claims.sub
+      && claims.aud === config.projectId
+      && typeof claims.exp === 'number'
+      && claims.exp * 1000 > Date.now();
+  } catch {
+    return false;
+  }
+};
+
+export const verifyDemoAdminToken = (idToken: string, fetchImpl: typeof fetch = fetch): Promise<boolean> =>
+  verifyEditorialAdminToken(idToken, resolveEditorialAiAuthConfig({}), fetchImpl);
 
 export { DIAGNOSTIC_PROMPT };
 
-export async function verifyLocalSessionProof(refreshToken: string, idToken: string): Promise<boolean> {
-  if (!refreshToken) return false;
-  const response = await fetch('http://127.0.0.1:9099/securetoken.googleapis.com/v1/token?key=demo-api-key', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(3000),
-    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken }),
-  });
-  if (!response.ok) return false;
-  const session = await response.json();
-  const claims = JSON.parse(Buffer.from(idToken.split('.')[1], 'base64url').toString('utf8'));
-  return typeof session.user_id === 'string' && session.user_id === claims.sub &&
-    claims.aud === 'demo-lodi-advocacia';
-}
+export const verifyLocalSessionProof = (refreshToken: string, idToken: string, fetchImpl: typeof fetch = fetch): Promise<boolean> =>
+  verifyEditorialSessionProof(refreshToken, idToken, resolveEditorialAiAuthConfig({}), fetchImpl);

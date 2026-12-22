@@ -1,6 +1,6 @@
 import { getLegalAreaCatalogEntry, getOfficialSourcesForArea } from './legalCatalog';
 import { formatEditorialHeroTitle } from './editorialHeroTitle';
-import type { EditorialArticleDraft } from './editorialTypes';
+import type { EditorialContent, EditorialPublication } from './editorialTypes';
 import type { EditorialGroundingDisplay } from './editorialAiTypes';
 import type { LegalPageModel } from './legalPages';
 
@@ -33,7 +33,7 @@ const normalizeOfficialUrl = (value: string): string => {
 const researchDocumentIdentity = (documentId: string, url: string): string =>
   documentId.trim() || `url:${normalizeOfficialUrl(url)}`;
 
-export const buildEditorialPreviewPage = (draft: EditorialArticleDraft, grounding?: EditorialGroundingDisplay): LegalPageModel => {
+export const buildEditorialPreviewPage = (draft: EditorialContent & { legacy_article_id?: string }, grounding?: EditorialGroundingDisplay): LegalPageModel => {
   const category = getLegalAreaCatalogEntry(draft.category_id);
   const sources = getOfficialSourcesForArea(draft.category_id);
   const parentPath = servicePaths[draft.category_id];
@@ -121,3 +121,52 @@ export const buildEditorialPreviewPage = (draft: EditorialArticleDraft, groundin
 };
 
 export const editorialPreviewRobots = PREVIEW_ROBOTS;
+
+export const buildEditorialPublicationPage = (
+  publication: EditorialPublication,
+  options: { robots?: string } = {},
+): LegalPageModel => {
+  const page = buildEditorialPreviewPage(publication);
+  const preferredSocialImage = publication.seo.og_image ?? publication.hero;
+  const socialImage = preferredSocialImage.src.startsWith('blob:') || preferredSocialImage.src.startsWith('/__editorial_media__/')
+    ? { src: page.image.src, alt: page.image.alt }
+    : preferredSocialImage;
+  const grouped = new Map<string, NonNullable<LegalPageModel['researchReferences']>[number]>();
+  for (const reference of publication.legal_references ?? []) {
+    const identity = researchDocumentIdentity(reference.documentId, reference.url);
+    const snippets = reference.snippets.map((snippet, index) => ({
+      id: `${reference.id}-${index}`, locator: snippet.locator, excerpt: snippet.excerpt,
+    }));
+    const existing = grouped.get(identity);
+    if (existing) {
+      existing.snippets.push(...snippets);
+      continue;
+    }
+    grouped.set(identity, {
+      id: reference.id,
+      documentId: reference.documentId || undefined,
+      label: reference.title,
+      url: reference.url,
+      kind: reference.url.includes('.jus.br/') ? 'court' : 'government',
+      metadata: [reference.issuer, reference.publishedAt ? `publicação ${reference.publishedAt}` : ''].filter(Boolean).join(' · '),
+      snippets,
+      excerpt: snippets[0]?.excerpt ?? '',
+      locator: snippets[0]?.locator ?? '',
+    });
+  }
+  return {
+    ...page,
+    eyebrow: `Artigo · ${getLegalAreaCatalogEntry(publication.category_id).label}`,
+    image: { ...page.image, caption: 'Banner institucional da área jurídica.' },
+    researchReferences: Array.from(grouped.values()),
+    seo: {
+      title: publication.seo.title,
+      description: publication.seo.description,
+      canonicalPath: publication.seo.canonical_path,
+      robots: options.robots ?? 'noindex,nofollow',
+      ogType: 'article',
+      socialImage: socialImage.src,
+      socialImageAlt: socialImage.alt,
+    },
+  };
+};

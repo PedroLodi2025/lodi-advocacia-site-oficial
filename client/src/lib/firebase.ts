@@ -1,9 +1,13 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator } from 'firebase/auth';
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
+import { EDITORIAL_DRAFTS_MODE } from './editorialFeatureFlag';
 
-const LOCAL_EDITORIAL_MODE = import.meta.env?.VITE_EDITORIAL_DRAFTS_MODE === 'emulator';
-export const FIREBASE_EMULATORS_ENABLED = import.meta.env?.VITE_FIREBASE_EMULATOR === 'true' || LOCAL_EDITORIAL_MODE;
+const LOCAL_EDITORIAL_MODE = EDITORIAL_DRAFTS_MODE === 'emulator';
+const EMULATOR_REQUESTED = import.meta.env?.VITE_FIREBASE_EMULATOR === 'true';
+// O modo production nunca conecta emuladores, mesmo com configuração conflitante.
+export const FIREBASE_EMULATORS_ENABLED = LOCAL_EDITORIAL_MODE
+  || (EMULATOR_REQUESTED && EDITORIAL_DRAFTS_MODE !== 'production');
 
 const firebaseConfig = {
   apiKey: FIREBASE_EMULATORS_ENABLED ? 'demo-api-key' : "AIzaSyAKKLAXfNlwD6eqvkIltZhQ9F4TTPEHzek",

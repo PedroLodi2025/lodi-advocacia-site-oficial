@@ -52,6 +52,7 @@ const validDraft = (): EditorialArticleDraft => ({
 const validPublication = (): EditorialPublication => ({
   ...validDraft(),
   status: 'published',
+  source_draft_id: 'synthetic-draft-001',
   source_article_id: 'synthetic-source-001',
   publication_version: 1,
   published_at: timestamp,
@@ -93,10 +94,34 @@ describe('S6-D-B — modelo editorial local', () => {
     assert.ok(result.issues.some(({ path }) => path === 'faq'));
   });
 
+  it('valida estritamente os itens de FAQ nos rascunhos e snapshots', () => {
+    const valid = { question: 'Qual é a dúvida?', answer: 'Resposta informativa para revisão.' };
+    for (const item of [42, null, {}, { question: valid.question }, { ...valid, extra: true },
+      { ...valid, question: 42 }, { ...valid, answer: [] }, { ...valid, question: ' abc ' },
+      { ...valid, answer: ' '.repeat(10) }, { ...valid, question: 'P'.repeat(301) },
+      { ...valid, answer: 'R'.repeat(5001) }]) {
+      assert.equal(validateEditorialDraft({ ...validDraft(), faq: [item] }).valid, false);
+      assert.equal(validateEditorialPublication({ ...validPublication(), faq: [item] }).valid, false);
+    }
+    const faq = Array.from({ length: 20 }, () => ({ question: 'P'.repeat(300), answer: 'R'.repeat(5000) }));
+    assert.equal(validateEditorialDraft({ ...validDraft(), faq }).valid, true);
+    assert.equal(validateEditorialPublication({ ...validPublication(), faq }).valid, true);
+  });
+
   it('valida publicação independente, com slug como chave de unicidade', () => {
     const result = validateEditorialPublication(validPublication(), 'analise-bloqueios-contas-bancarias');
     assert.equal(result.valid, true, JSON.stringify(result.issues));
     assert.equal(validateEditorialPublication(validPublication(), 'outro-slug').valid, false);
+    const archived = {
+      ...validPublication(),
+      status: 'archived' as const,
+      unpublished_at: timestamp,
+      unpublished_by: 'synthetic-admin-001',
+    };
+    assert.equal(validateEditorialPublication(archived, archived.slug).valid, true);
+    assert.equal(validateEditorialPublication({ ...archived, unpublished_by: '' }, archived.slug).valid, false);
+    assert.equal(validateEditorialPublication({ ...validPublication(), faq: [{ question: 'x', answer: '' }] }, validPublication().slug).valid, false);
+    assert.equal(validateEditorialPublication({ ...validPublication(), faq: Array.from({ length: 21 }, () => ({ question: 'Pergunta sintética', answer: 'Resposta sintética adequada para teste.' })) }, validPublication().slug).valid, false);
   });
 
   it('define transições explícitas e impede publicação direta de rascunho', () => {

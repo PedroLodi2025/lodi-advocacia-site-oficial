@@ -42,23 +42,24 @@ const LegalPageLayout = ({ page }: LegalPageLayoutProps) => {
 
     document.title = page.seo.title;
 
-    const socialImage = new URL(page.image.src, window.location.origin).href;
+    const socialImage = new URL(page.seo.socialImage ?? page.image.src, window.location.origin).href;
+    const socialImageAlt = page.seo.socialImageAlt ?? page.image.alt;
 
     const cleanupMeta = [
       setMeta('meta[name="description"]', 'name', page.seo.description),
       setMeta('meta[name="robots"]', 'name', page.seo.robots ?? 'index,follow'),
-      setMeta('meta[property="og:type"]', 'property', 'website'),
+      setMeta('meta[property="og:type"]', 'property', page.seo.ogType ?? 'website'),
       setMeta('meta[property="og:title"]', 'property', page.seo.title),
       setMeta('meta[property="og:description"]', 'property', page.seo.description),
       setMeta('meta[property="og:locale"]', 'property', 'pt_BR'),
       setMeta('meta[property="og:url"]', 'property', new URL(page.seo.canonicalPath, window.location.origin).href),
       setMeta('meta[property="og:image"]', 'property', socialImage),
-      setMeta('meta[property="og:image:alt"]', 'property', page.image.alt),
+      setMeta('meta[property="og:image:alt"]', 'property', socialImageAlt),
       setMeta('meta[name="twitter:card"]', 'name', 'summary_large_image'),
       setMeta('meta[name="twitter:title"]', 'name', page.seo.title),
       setMeta('meta[name="twitter:description"]', 'name', page.seo.description),
       setMeta('meta[name="twitter:image"]', 'name', socialImage),
-      setMeta('meta[name="twitter:image:alt"]', 'name', page.image.alt),
+      setMeta('meta[name="twitter:image:alt"]', 'name', socialImageAlt),
     ];
 
     canonical.rel = 'canonical';
@@ -71,7 +72,7 @@ const LegalPageLayout = ({ page }: LegalPageLayoutProps) => {
       if (previousCanonical) document.head.appendChild(previousCanonical);
       cleanupMeta.forEach((cleanup) => cleanup());
     };
-  }, [page.image.alt, page.image.src, page.seo.description, page.seo.title, page.seo.canonicalPath]);
+  }, [page.image.alt, page.image.src, page.seo.description, page.seo.ogType, page.seo.title, page.seo.canonicalPath, page.seo.socialImage, page.seo.socialImageAlt]);
 
   return (
     <div className="legal-page">

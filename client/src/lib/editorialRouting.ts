@@ -23,6 +23,10 @@ export const resolveEditorialArticleDestination = (article: { id: string; url?: 
   const internalRoute = getEditorialArticleRoute(article.id);
   if (internalRoute) return { href: internalRoute, external: false };
 
+  if (article.url && /^\/artigos\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(article.url)) {
+    return { href: article.url, external: false };
+  }
+
   if (article.url && !isUnavailableLegalAreaUrl(article.url)) {
     return { href: article.url, external: true };
   }

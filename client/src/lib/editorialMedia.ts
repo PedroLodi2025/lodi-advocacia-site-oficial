@@ -3,7 +3,7 @@ import {
   MEDIA_INPUT_LIMIT_BYTES,
   readImageDimensions,
 } from './mediaUpload';
-import type { EditorialArticleDraft, EditorialAssetReference, EditorialBlock } from './editorialTypes';
+import type { EditorialContent, EditorialAssetReference, EditorialBlock } from './editorialTypes';
 
 export const EDITORIAL_IMAGE_WIDTH = 1200;
 export const EDITORIAL_IMAGE_HEIGHT = 800;
@@ -360,9 +360,9 @@ const resolveAsset = async (
   return { ...asset, src: preview.src };
 };
 
-export const resolveEditorialDraftMedia = async (
-  draft: EditorialArticleDraft,
-): Promise<{ draft: EditorialArticleDraft; revoke: () => void }> => {
+export const resolveEditorialDraftMedia = async <T extends EditorialContent>(
+  draft: T,
+): Promise<{ draft: T; revoke: () => void }> => {
   const revokers: Array<() => void> = [];
   const hero = { ...await resolveAsset(draft.hero, revokers), mode: draft.hero.mode };
   const blocks = await Promise.all(draft.blocks.map(async (block): Promise<EditorialBlock> => ({
@@ -371,7 +371,7 @@ export const resolveEditorialDraftMedia = async (
   }))) as [EditorialBlock, EditorialBlock, EditorialBlock];
   const ogImage = draft.seo.og_image ? await resolveAsset(draft.seo.og_image, revokers) : undefined;
   return {
-    draft: { ...draft, hero, blocks, seo: { ...draft.seo, ...(ogImage ? { og_image: ogImage } : {}) } },
+    draft: { ...draft, hero, blocks, seo: { ...draft.seo, ...(ogImage ? { og_image: ogImage } : {}) } } as T,
     revoke: () => revokers.forEach((revoke) => revoke()),
   };
 };

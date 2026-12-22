@@ -1,14 +1,26 @@
 User-agent: Googlebot
 Allow: /
+Disallow: /admin
+Disallow: /auth
 
 User-agent: Bingbot
 Allow: /
+Disallow: /admin
+Disallow: /auth
 
 User-agent: Twitterbot
 Allow: /
+Disallow: /admin
+Disallow: /auth
 
 User-agent: facebookexternalhit
 Allow: /
+Disallow: /admin
+Disallow: /auth
 
 User-agent: *
 Allow: /
+Disallow: /admin
+Disallow: /auth
+
+Sitemap: https://lodiadvocacia.com.br/sitemap.xml

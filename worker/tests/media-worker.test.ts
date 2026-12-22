@@ -115,6 +115,43 @@ const makeFormRequest = async (token: string, bytes = imageBytes, origin = ALLOW
   });
 };
 
+const editorialWebpBytes = new Uint8Array([
+  0x52, 0x49, 0x46, 0x46, 0x16, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x58,
+  0x0a, 0, 0, 0, 0, 0, 0, 0, 0xaf, 0x04, 0, 0x1f, 0x03, 0,
+]);
+
+const digestHex = async (bytes: Uint8Array): Promise<string> =>
+  Array.from(new Uint8Array(await cryptoApi.subtle.digest('SHA-256', bytes as BufferSource)))
+    .map((value) => value.toString(16).padStart(2, '0'))
+    .join('');
+
+const makeEditorialStageRequest = async (
+  token: string,
+  draftId = 'draft-ficticio',
+  bytes = editorialWebpBytes,
+  origin = ALLOWED_ORIGIN,
+): Promise<Request> => {
+  const form = new FormData();
+  form.append('draftId', draftId);
+  form.append('file', new Blob([bytes], { type: 'image/webp' }), 'editorial.webp');
+  return new Request('https://media.test/v1/media/editorial/staging', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, Origin: origin },
+    body: form,
+  });
+};
+
+const makeEditorialPromoteRequest = async (
+  token: string,
+  key: string,
+  publicKey: string,
+  origin = ALLOWED_ORIGIN,
+): Promise<Request> => new Request('https://media.test/v1/media/editorial/promote', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${token}`, Origin: origin, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ key, publicKey }),
+});
+
 const makeFetch = (state: { admin: boolean; firestoreFailure: boolean; profileDisabled: boolean; jwksCalls: number; rotateJwks: boolean }) => async (input: RequestInfo | URL): Promise<Response> => {
   const url = String(input);
   if (url.includes('securetoken@system.gserviceaccount.com')) {
@@ -288,5 +325,121 @@ describe('S5-B — Worker de mídia isolado', () => {
     assert.equal(response.headers.get('ETag'), '"fake-etag"');
     const cached = await handleRequest(new Request(`https://media.test/v1/media/${key}`, { headers: { 'If-None-Match': '"fake-etag"' } }), context.env);
     assert.equal(cached.status, 304);
+  });
+
+  it('estagia imagem editorial privada e promove a URL pública durável com idempotência', async () => {
+    const context = makeContext();
+    const token = await makeToken();
+    const digest = await digestHex(editorialWebpBytes);
+    const draftId = 'draft-ficticio';
+    const stagingRequest = await makeEditorialStageRequest(token, draftId);
+    const stageResponse = await handleRequest(stagingRequest, context.env, { fetchImpl: context.fetchImpl, now: () => nowMs });
+    assert.equal(stageResponse.status, 201);
+    const staged = await stageResponse.json() as { key: string; publicKey: string };
+    assert.equal(staged.key, `editorial/staging/${draftId}/${digest}.webp`);
+    assert.equal(staged.publicKey, `artigos/editorial/${digest}.webp`);
+    assert.equal(context.bucket.objects.size, 1);
+    const stored = context.bucket.objects.get(staged.key)?.metadata;
+    assert.equal(stored?.customMetadata?.visibility, 'private-editorial');
+    assert.equal(stored?.customMetadata?.sha256, digest);
+    assert.equal(stored?.httpMetadata?.cacheControl, 'private, no-store');
+
+    const privateRead = await handleRequest(
+      new Request(`https://media.test/v1/media/${staged.key}`, { headers: { Origin: ALLOWED_ORIGIN } }),
+      context.env,
+    );
+    assert.equal(privateRead.status, 400);
+
+    const promoteRequest = await makeEditorialPromoteRequest(token, staged.key, staged.publicKey);
+    const promoteResponse = await handleRequest(promoteRequest, context.env, { fetchImpl: context.fetchImpl, now: () => nowMs });
+    assert.equal(promoteResponse.status, 201);
+    const promoted = await promoteResponse.json() as { url: string; publicKey: string };
+    assert.equal(promoted.publicKey, staged.publicKey);
+    assert.equal(promoted.url, `https://media.test/v1/media/${staged.publicKey}`);
+    assert.equal(context.bucket.objects.size, 2);
+    const publicObject = context.bucket.objects.get(staged.publicKey)?.metadata;
+    assert.equal(publicObject?.customMetadata?.visibility, 'public-authorized');
+    assert.equal(publicObject?.customMetadata?.sha256, digest);
+    assert.equal(publicObject?.httpMetadata?.cacheControl, 'public, max-age=31536000, immutable');
+
+    const publicRead = await handleRequest(new Request(promoted.url, { headers: { Origin: ALLOWED_ORIGIN } }), context.env);
+    assert.equal(publicRead.status, 200);
+    assert.equal(publicRead.headers.get('Content-Type'), 'image/webp');
+
+    const repeatedStage = await handleRequest(await makeEditorialStageRequest(token, draftId), context.env, { fetchImpl: context.fetchImpl, now: () => nowMs });
+    assert.equal(repeatedStage.status, 200);
+    const repeatedPromote = await handleRequest(
+      await makeEditorialPromoteRequest(token, staged.key, staged.publicKey),
+      context.env,
+      { fetchImpl: context.fetchImpl, now: () => nowMs },
+    );
+    assert.equal(repeatedPromote.status, 200);
+    assert.equal(context.bucket.objects.size, 2);
+  });
+
+  it('nega estágio e promoção sem administração e rejeita formato, conflito e ausência do estágio', async () => {
+    const context = makeContext();
+    const token = await makeToken();
+    const digest = await digestHex(editorialWebpBytes);
+    const key = `editorial/staging/draft-ficticio/${digest}.webp`;
+    const publicKey = `artigos/editorial/${digest}.webp`;
+
+    const unauthenticated = new Request('https://media.test/v1/media/editorial/staging', {
+      method: 'POST', headers: { Origin: ALLOWED_ORIGIN },
+    });
+    assert.equal((await handleRequest(unauthenticated, context.env, { fetchImpl: context.fetchImpl, now: () => nowMs })).status, 401);
+    const nonAdmin = makeContext();
+    nonAdmin.state.admin = false;
+    assert.equal((await handleRequest(await makeEditorialStageRequest(token, 'draft-ficticio'), nonAdmin.env,
+      { fetchImpl: nonAdmin.fetchImpl, now: () => nowMs })).status, 403);
+    assert.equal((await handleRequest(await makeEditorialPromoteRequest(token, key, publicKey), nonAdmin.env,
+      { fetchImpl: nonAdmin.fetchImpl, now: () => nowMs })).status, 403);
+
+    assert.equal((await handleRequest(await makeEditorialStageRequest(token, 'draft-ficticio', imageBytes), context.env,
+      { fetchImpl: context.fetchImpl, now: () => nowMs })).status, 415);
+    assert.equal((await handleRequest(await makeEditorialStageRequest(token, '../perigo'), context.env,
+      { fetchImpl: context.fetchImpl, now: () => nowMs })).status, 415);
+
+    const missing = await handleRequest(await makeEditorialPromoteRequest(token, key, publicKey), context.env,
+      { fetchImpl: context.fetchImpl, now: () => nowMs });
+    assert.equal(missing.status, 404);
+    const mismatch = await handleRequest(await makeEditorialPromoteRequest(token, key, `artigos/editorial/${'0'.repeat(64)}.webp`), context.env,
+      { fetchImpl: context.fetchImpl, now: () => nowMs });
+    assert.equal(mismatch.status, 415);
+
+    context.bucket.objects.set(key, {
+      bytes: editorialWebpBytes,
+      metadata: { customMetadata: { visibility: 'private-editorial', sha256: 'f'.repeat(64) } },
+    });
+    const conflict = await handleRequest(await makeEditorialStageRequest(token, 'draft-ficticio'), context.env,
+      { fetchImpl: context.fetchImpl, now: () => nowMs });
+    assert.equal(conflict.status, 409);
+  });
+
+  it('reutiliza a chave pública para a mesma imagem compartilhada entre rascunhos', async () => {
+    const context = makeContext();
+    const token = await makeToken();
+    const first = await handleRequest(await makeEditorialStageRequest(token, 'draft-a'), context.env,
+      { fetchImpl: context.fetchImpl, now: () => nowMs });
+    const second = await handleRequest(await makeEditorialStageRequest(token, 'draft-b'), context.env,
+      { fetchImpl: context.fetchImpl, now: () => nowMs });
+    const firstStage = await first.json() as { key: string; publicKey: string };
+    const secondStage = await second.json() as { key: string; publicKey: string };
+    assert.notEqual(firstStage.key, secondStage.key);
+    assert.equal(firstStage.publicKey, secondStage.publicKey);
+    const firstPromote = await handleRequest(
+      await makeEditorialPromoteRequest(token, firstStage.key, firstStage.publicKey),
+      context.env,
+      { fetchImpl: context.fetchImpl, now: () => nowMs },
+    );
+    const secondPromote = await handleRequest(
+      await makeEditorialPromoteRequest(token, secondStage.key, secondStage.publicKey),
+      context.env,
+      { fetchImpl: context.fetchImpl, now: () => nowMs },
+    );
+    assert.equal(firstPromote.status, 201);
+    assert.equal(secondPromote.status, 200);
+    assert.equal((await firstPromote.json() as { url: string }).url, (await secondPromote.json() as { url: string }).url);
+    assert.equal(context.bucket.objects.has(firstStage.publicKey), true);
   });
 });

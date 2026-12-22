@@ -8,10 +8,14 @@ import {
 } from './constants';
 import type { MediaWorkerEnv, WorkerDependencies } from './types';
 import {
+  EditorialMediaConflictError,
+  EditorialMediaNotFoundError,
   InvalidMediaError,
   MediaTooLargeError,
   isSafeMediaKey,
+  promoteEditorialImage,
   putArticleImage,
+  stageEditorialImage,
   validateImageBytes,
 } from './storage';
 
@@ -68,7 +72,7 @@ const contentLength = (request: Request): number | null => {
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : Number.POSITIVE_INFINITY;
 };
 
-const getImageFile = async (request: Request): Promise<Uint8Array> => {
+const readMultipartForm = async (request: Request): Promise<FormData> => {
   const length = contentLength(request);
   if (length !== null && length > MAX_INPUT_BYTES) throw new MediaTooLargeError();
 
@@ -99,13 +103,14 @@ const getImageFile = async (request: Request): Promise<Uint8Array> => {
     offset += chunk.byteLength;
   }
 
-  let form: FormData;
   try {
-    form = await new Request(request, { body }).formData();
+    return await new Request(request, { body }).formData();
   } catch {
     throw new InvalidMediaError('Corpo multipart inválido.');
   }
+};
 
+const getFormImageFile = async (form: FormData): Promise<Uint8Array> => {
   const files = form.getAll('file');
   if (files.length !== 1) throw new InvalidMediaError('Envie exatamente um arquivo.');
   const candidate = files[0];
@@ -119,12 +124,24 @@ const getImageFile = async (request: Request): Promise<Uint8Array> => {
   return bytes;
 };
 
-const uploadArticleImage = async (
+const getImageFile = async (request: Request): Promise<Uint8Array> =>
+  getFormImageFile(await readMultipartForm(request));
+
+const getEditorialStageInput = async (request: Request): Promise<{ bytes: Uint8Array; draftId: string }> => {
+  const form = await readMultipartForm(request);
+  const draftId = form.get('draftId');
+  if (typeof draftId !== 'string' || !/^[A-Za-z0-9-]{1,128}$/.test(draftId)) {
+    throw new InvalidMediaError('Identificador editorial inválido.');
+  }
+  return { bytes: await getFormImageFile(form), draftId };
+};
+
+const authorizeAdminRequest = async (
   request: Request,
   env: MediaWorkerEnv,
   origin: string | null,
   dependencies: WorkerDependencies,
-): Promise<Response> => {
+): Promise<{ uid: string } | Response> => {
   const token = extractBearerToken(request);
   if (!token) return json({ error: 'unauthorized' }, 401, env, origin);
 
@@ -138,8 +155,27 @@ const uploadArticleImage = async (
 
   const authorized = await isAuthorizedAdmin(env, verified.uid, token, dependencies.fetchImpl ?? fetch);
   if (!authorized) return json({ error: 'forbidden' }, 403, env, origin);
+  return { uid: verified.uid };
+};
 
-  const retryAfter = takeUploadSlot(env, verified.uid, (dependencies.now ?? (() => Date.now()))());
+const mediaErrorResponse = (error: unknown, env: MediaWorkerEnv, origin: string | null): Response => {
+  if (error instanceof MediaTooLargeError) return json({ error: 'file_too_large' }, error.status, env, origin);
+  if (error instanceof InvalidMediaError) return json({ error: 'invalid_file' }, error.status, env, origin);
+  if (error instanceof EditorialMediaConflictError) return json({ error: 'editorial_conflict' }, error.status, env, origin);
+  if (error instanceof EditorialMediaNotFoundError) return json({ error: 'editorial_staging_unavailable' }, error.status, env, origin);
+  return json({ error: 'storage_unavailable' }, 502, env, origin);
+};
+
+const uploadArticleImage = async (
+  request: Request,
+  env: MediaWorkerEnv,
+  origin: string | null,
+  dependencies: WorkerDependencies,
+): Promise<Response> => {
+  const authorization = await authorizeAdminRequest(request, env, origin, dependencies);
+  if (authorization instanceof Response) return authorization;
+
+  const retryAfter = takeUploadSlot(env, authorization.uid, (dependencies.now ?? (() => Date.now()))());
   if (retryAfter !== null) {
     return json({ error: 'rate_limited' }, 429, env, origin, { 'Retry-After': String(retryAfter) });
   }
@@ -153,9 +189,70 @@ const uploadArticleImage = async (
     const url = new URL(`/v1/media/${key}`, request.url).toString();
     return json({ key, url, contentType, size: bytes.byteLength }, 201, env, origin);
   } catch (error) {
-    if (error instanceof MediaTooLargeError) return json({ error: 'file_too_large' }, error.status, env, origin);
-    if (error instanceof InvalidMediaError) return json({ error: 'invalid_file' }, error.status, env, origin);
-    return json({ error: 'storage_unavailable' }, 502, env, origin);
+    return mediaErrorResponse(error, env, origin);
+  }
+};
+
+const stageEditorialImageRequest = async (
+  request: Request,
+  env: MediaWorkerEnv,
+  origin: string | null,
+  dependencies: WorkerDependencies,
+): Promise<Response> => {
+  const authorization = await authorizeAdminRequest(request, env, origin, dependencies);
+  if (authorization instanceof Response) return authorization;
+
+  const retryAfter = takeUploadSlot(env, authorization.uid, (dependencies.now ?? (() => Date.now()))());
+  if (retryAfter !== null) {
+    return json({ error: 'rate_limited' }, 429, env, origin, { 'Retry-After': String(retryAfter) });
+  }
+  if (!env.MEDIA_BUCKET) return json({ error: 'media_unavailable' }, 503, env, origin);
+
+  try {
+    const { bytes, draftId } = await getEditorialStageInput(request);
+    const staged = await stageEditorialImage(env.MEDIA_BUCKET, draftId, bytes);
+    return json({
+      key: staged.key,
+      publicKey: staged.publicKey,
+      contentType: 'image/webp',
+      size: bytes.byteLength,
+    }, staged.created ? 201 : 200, env, origin);
+  } catch (error) {
+    return mediaErrorResponse(error, env, origin);
+  }
+};
+
+const promoteEditorialImageRequest = async (
+  request: Request,
+  env: MediaWorkerEnv,
+  origin: string | null,
+  dependencies: WorkerDependencies,
+): Promise<Response> => {
+  const authorization = await authorizeAdminRequest(request, env, origin, dependencies);
+  if (authorization instanceof Response) return authorization;
+  if (!env.MEDIA_BUCKET) return json({ error: 'media_unavailable' }, 503, env, origin);
+
+  let payload: unknown;
+  try {
+    payload = await request.json();
+  } catch {
+    return json({ error: 'invalid_request' }, 400, env, origin);
+  }
+  const key = payload && typeof payload === 'object' ? (payload as { key?: unknown }).key : null;
+  const publicKey = payload && typeof payload === 'object' ? (payload as { publicKey?: unknown }).publicKey : null;
+  if (typeof key !== 'string' || typeof publicKey !== 'string') {
+    return json({ error: 'invalid_request' }, 400, env, origin);
+  }
+
+  try {
+    const promoted = await promoteEditorialImage(env.MEDIA_BUCKET, key, publicKey);
+    return json({
+      key: publicKey,
+      publicKey,
+      url: new URL(`/v1/media/${publicKey}`, request.url).toString(),
+    }, promoted.created ? 201 : 200, env, origin);
+  } catch (error) {
+    return mediaErrorResponse(error, env, origin);
   }
 };
 
@@ -209,6 +306,14 @@ export const handleRequest = async (
   if (url.pathname === '/v1/media/articles' && request.method === 'POST') {
     if (!origin || !isAllowedOrigin(env, origin)) return json({ error: 'cors_forbidden' }, 403, env, origin);
     return uploadArticleImage(request, env, origin, dependencies);
+  }
+  if (url.pathname === '/v1/media/editorial/staging' && request.method === 'POST') {
+    if (!origin || !isAllowedOrigin(env, origin)) return json({ error: 'cors_forbidden' }, 403, env, origin);
+    return stageEditorialImageRequest(request, env, origin, dependencies);
+  }
+  if (url.pathname === '/v1/media/editorial/promote' && request.method === 'POST') {
+    if (!origin || !isAllowedOrigin(env, origin)) return json({ error: 'cors_forbidden' }, 403, env, origin);
+    return promoteEditorialImageRequest(request, env, origin, dependencies);
   }
   if (url.pathname.startsWith('/v1/media/') && request.method === 'GET') {
     return serveArticleImage(request, env, origin);

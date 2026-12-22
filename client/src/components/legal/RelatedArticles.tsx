@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
-import { getArticles, type Article } from '@/lib/articles';
-import { resolveEditorialArticleDestination, getEditorialArticleRoute } from '@/lib/editorialRouting';
+import { type Article } from '@/lib/articles';
+import { getPublicArticles, selectRelatedPublicArticles } from '@/lib/editorialPublic';
+import { resolveEditorialArticleDestination } from '@/lib/editorialRouting';
+import { useArticleImage } from '@/hooks/useArticleImage';
 
 interface RelatedArticlesProps {
   category: string;
@@ -8,6 +10,28 @@ interface RelatedArticlesProps {
   excludeArticleIds?: string[];
   currentRoute?: string;
 }
+
+const RelatedArticleCard = ({ article }: { article: Article }) => {
+  const destination = resolveEditorialArticleDestination(article);
+  const imageSrc = useArticleImage(article.image_url);
+  if (!destination) return null;
+
+  return (
+    <article className="legal-page__related-card">
+      <a
+        href={destination.href}
+        target={destination.external ? '_blank' : undefined}
+        rel={destination.external ? 'noopener noreferrer' : undefined}
+        className="legal-page__related-link"
+        aria-label={`Ler artigo: ${article.title}`}
+      >
+        {imageSrc ? <img src={imageSrc} alt={article.image_alt || article.title} loading="lazy" width="640" height="360" /> : null}
+        <h3>{article.title}</h3>
+        <p>{article.description}</p>
+      </a>
+    </article>
+  );
+};
 
 /** Exibe somente artigos públicos com destino válido, sem autorreferência ou cards vazios. */
 const RelatedArticles = ({
@@ -21,21 +45,10 @@ const RelatedArticles = ({
   useEffect(() => {
     let active = true;
 
-    void getArticles().then((items) => {
+    void getPublicArticles().then((items) => {
       if (!active) return;
 
-      const normalizedCategory = category.trim().toLocaleLowerCase('pt-BR');
-      const included = new Set(includeArticleIds);
-      const excluded = new Set(excludeArticleIds);
-      const matches = items.filter((article) => {
-        if (excluded.has(article.id)) return false;
-        if (currentRoute && getEditorialArticleRoute(article.id) === currentRoute) return false;
-        return article.category.trim().toLocaleLowerCase('pt-BR') === normalizedCategory || included.has(article.id);
-      });
-      setArticles([
-        ...matches.filter((article) => included.has(article.id)),
-        ...matches.filter((article) => !included.has(article.id)),
-      ].filter((article) => resolveEditorialArticleDestination(article)).slice(0, 3));
+      setArticles(selectRelatedPublicArticles(items, category, includeArticleIds, excludeArticleIds, currentRoute));
     });
 
     return () => {
@@ -52,28 +65,7 @@ const RelatedArticles = ({
           <p className="legal-page__eyebrow" style={{ color: 'var(--legal-gold-dark)' }}>Leitura complementar</p>
         </header>
         <div className="legal-page__related-grid">
-          {articles.map((article) => {
-            const destination = resolveEditorialArticleDestination(article);
-            if (!destination) return null;
-
-            return (
-              <article className="legal-page__related-card" key={article.id}>
-                <a
-                  href={destination.href}
-                  target={destination.external ? '_blank' : undefined}
-                  rel={destination.external ? 'noopener noreferrer' : undefined}
-                  className="legal-page__related-link"
-                  aria-label={`Ler artigo: ${article.title}`}
-                >
-                  {article.image_url ? (
-                    <img src={article.image_url} alt={article.image_alt || article.title} loading="lazy" width="640" height="360" />
-                  ) : null}
-                  <h3>{article.title}</h3>
-                  <p>{article.description}</p>
-                </a>
-              </article>
-            );
-          })}
+          {articles.map((article) => <RelatedArticleCard article={article} key={article.id} />)}
         </div>
       </div>
     </section>

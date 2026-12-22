@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { existsSync, readFileSync } from 'node:fs';
 import process from 'node:process';
+import { buildEditorialLocalProfileEnv, resolveEditorialLocalProfile } from './editorial-local-profile';
 
 const services = {
   auth: 9099,
@@ -84,17 +85,21 @@ const stopOwned = async (): Promise<void> => {
 };
 
 const main = async (): Promise<void> => {
-  const env = { ...process.env, VITE_EDITORIAL_PANEL_ENABLED: 'true', VITE_EDITORIAL_DRAFTS_MODE: 'emulator', VITE_FIREBASE_EMULATOR: 'true' };
-  loadLocalConfig(env);
+  const profile = resolveEditorialLocalProfile(process.argv.slice(2), process.env);
+  const baseEnv = { ...process.env };
+  loadLocalConfig(baseEnv);
+  const { env, emulator } = buildEditorialLocalProfileEnv(profile, baseEnv);
 
-  for (const port of [services.auth, services.firestore] as const) {
-    if (!(await isListening(port))) {
-      spawnNpm(['run', 'emulator:start'], env);
-      break;
+  if (emulator) {
+    for (const port of [services.auth, services.firestore] as const) {
+      if (!(await isListening(port))) {
+        spawnNpm(['run', 'emulator:start'], env);
+        break;
+      }
     }
+    await Promise.all([waitForPort(services.auth), waitForPort(services.firestore)]);
+    await runOneShot(['run', 'emulator:restore'], env);
   }
-  await Promise.all([waitForPort(services.auth), waitForPort(services.firestore)]);
-  await runOneShot(['run', 'emulator:restore'], env);
 
   const aiAlreadyRunning = await isListening(services.ai);
   if (!aiAlreadyRunning) {
@@ -106,7 +111,7 @@ const main = async (): Promise<void> => {
     spawnNpm(['run', 'dev', '--', '--host', '127.0.0.1', '--port', String(services.vite)], env);
     await waitForPort(services.vite);
   }
-  process.stdout.write('editorial-local: ambiente disponível em http://127.0.0.1:5174\n');
+  process.stdout.write(`editorial-local: perfil ${profile}; ambiente disponível em http://127.0.0.1:5174\n`);
   await new Promise<void>((resolve) => {
     const finish = () => { void stopOwned().finally(resolve); };
     process.once('SIGINT', finish);

@@ -2,8 +2,11 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ArrowUpRight, Calendar, ImageOff, Scale } from "lucide-react";
-import { getArticles, type Article } from "@/lib/articles";
+import { type Article } from "@/lib/articles";
+import { getPublicArticles } from "@/lib/editorialPublic";
+import { useArticleImage } from "@/hooks/useArticleImage";
 import { resolveEditorialArticleDestination } from "@/lib/editorialRouting";
+import { formatArticleDate } from "@/lib/articleDates";
 
 /**
  * Área de mídia padronizada: altura fixa, imagem em `object-cover` e queda
@@ -11,13 +14,16 @@ import { resolveEditorialArticleDestination } from "@/lib/editorialRouting";
  */
 const ArticleMedia = ({ src, alt }: { src?: string; alt: string }) => {
   const [failed, setFailed] = useState(false);
-  const showFallback = !src || failed;
+  const resolvedSrc = useArticleImage(src);
+  const showFallback = !resolvedSrc || failed;
+
+  useEffect(() => { setFailed(false); }, [src]);
 
   return (
     <div className="relative h-44 w-full shrink-0 overflow-hidden border-b border-border bg-muted">
       {!showFallback ? (
         <img
-          src={src}
+          src={resolvedSrc}
           alt={alt}
           loading="lazy"
           onError={() => setFailed(true)}
@@ -46,7 +52,7 @@ const ArticlesList = () => {
 
   const loadArticles = async () => {
     try {
-      const articlesList = await getArticles();
+      const articlesList = await getPublicArticles();
       setArticles(articlesList.slice(0, 6));
     } catch (error) {
       console.error("Error loading articles:", error);
@@ -57,11 +63,6 @@ const ArticlesList = () => {
 
   const scrollToContact = () => {
     document.getElementById("contact")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-
-  const formatDate = (value: string) => {
-    const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString("pt-BR");
   };
 
   return (
@@ -117,7 +118,7 @@ const ArticlesList = () => {
                         </Badge>
                         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                           <Calendar className="h-3.5 w-3.5" />
-                          {formatDate(article.date)}
+                          {formatArticleDate(article)}
                         </span>
                       </div>
 

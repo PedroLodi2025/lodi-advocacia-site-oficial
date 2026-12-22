@@ -1,0 +1,13 @@
+# S6-D-G-C — integração da publicação local
+
+Após a confirmação humana no editor, o adaptador aprova a revisão salva, recupera o recibo de pesquisa da mesma revisão e prepara o pacote de publicação. O pacote contém somente as referências citadas e selecionadas para divulgação. As fontes gerais do catálogo permanecem separadas. O snapshot é gravado por slug somente após a verificação de todas as imagens próprias. A transação relê revisão, autoria e estado antes de gravar, e impede repetir a mesma versão. Em falhas, o rascunho permanece disponível para nova tentativa.
+
+No ambiente manual, as imagens próprias processadas permanecem no IndexedDB privado do navegador. O adaptador local verifica WebP, 1200×800 e disponibilidade da imagem antes da gravação; não acessa R2. O estágio não possui rota pública. Uma publicação que use imagem própria nesse modo só pode renderizar a imagem no navegador que mantém o IndexedDB; **não é uma publicação pública durável**. O adaptador R2 da etapa anterior continua restrito a testes com bucket simulado. O Worker existente recusa chaves `editorial/staging/`; não foi alterado nem conectado a um bucket produtivo.
+
+O contrato Firestore local admite `legal_references` em snapshots publicados, com limite de 20 documentos. As Rules continuam exigindo um rascunho aprovado da mesma revisão, vínculo de autoria e igualdade do conteúdo editorial. O preparador valida as referências selecionadas no cliente. As Rules ainda não validam cada item de FAQ nem cada referência individualmente; uma escrita direta de administrador autorizado pode contornar essa validação. A promoção de URLs de imagens próprias para R2 também requer um contrato confiável próprio: a igualdade atual entre snapshot e rascunho só permite a referência local inalterada. Essas pendências impedem afirmar que o fluxo esteja pronto para publicação oficial.
+
+## Validação
+
+Os testes do preparador e do adaptador em memória usam blobs e bucket sintéticos. Cobrem imagens próprias e do catálogo, referências selecionadas, falha e retomada, duplicidade, revisão concorrente, estágio privado e preservação do rascunho. As regras são testadas exclusivamente em `demo-lodi-advocacia-tests` na porta `18085`, incluindo leitura pública apenas depois do snapshot e rejeição de referências com tipo ou quantidade inválidos. Nenhum teste representa homologação de R2 ou Firebase produtivos. Os resultados efetivamente executados constam do relatório de entrega.
+
+Antes de produção, implementar estágio privado autenticado no serviço de mídia, promoção idempotente, disponibilidade pública verificada dos ativos finais, contrato seguro de referências e migração do snapshot para URLs definitivas. Manter a revisão final do conteúdo com o advogado.
