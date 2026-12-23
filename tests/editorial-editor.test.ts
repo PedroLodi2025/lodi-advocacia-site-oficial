@@ -223,6 +223,9 @@ describe('S6-D-C — editor editorial manual', () => {
     assert.match(editor, /archiveEditorialPublication/);
     assert.match(editor, /Arquivar artigo/);
     assert.match(editor, /Firebase de produção/);
+    assert.match(editor, /Firebase de homologação/);
+    assert.match(editor, /Publicação habilitada somente neste preview; não altera o site oficial/);
+    assert.match(editor, /Indexação desativada; dados e mídia permanecem isolados da produção/);
     assert.match(editor, /Nenhuma alteração pública/);
     assert.match(editor, /Lodi Editorial — Agente Editorial Jurídico/);
     assert.match(editor, /prepareEditorialImage/);

@@ -352,10 +352,13 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
   }>();
   const [generationNotice, setGenerationNotice] = useState('');
   const assistantEnabled = import.meta.env.DEV && EDITORIAL_AI_LOCAL_ENABLED && Boolean(user?.isAdmin);
+  const isPreviewEnvironment = import.meta.env.VITE_EDITORIAL_ENVIRONMENT === 'preview';
   const isProductionMode = EDITORIAL_DRAFTS_MODE === 'production';
   const canPublishInEnvironment = !isProductionMode
     || (EDITORIAL_PRODUCTION_ENABLED && EDITORIAL_PUBLICATIONS_ENABLED && EDITORIAL_MEDIA_CONFIGURED);
-  const storageLabel = isProductionMode ? 'Firebase de produção' : EDITORIAL_DRAFTS_MODE === 'emulator' ? 'Firestore Emulator local' : 'Memória local';
+  const storageLabel = isPreviewEnvironment && isProductionMode
+    ? 'Firebase de homologação'
+    : isProductionMode ? 'Firebase de produção' : EDITORIAL_DRAFTS_MODE === 'emulator' ? 'Firestore Emulator local' : 'Memória local';
   const assistant = useAssistant(draft, activeDraftId, step, assistantEnabled);
   const [highestStep, setHighestStep] = useState<EditorialEditorStep>(1);
   const [errors, setErrors] = useState<string[]>([]);
@@ -1552,14 +1555,21 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
         </Card>
         <Card className="border-border bg-card">
           <CardContent className="space-y-3 p-5 text-sm text-muted-foreground">
-            <p className="font-semibold text-foreground">{isProductionMode ? 'Ambiente editorial' : 'Escopo deste ambiente'}</p>
+            <p className="font-semibold text-foreground">{isPreviewEnvironment ? 'Preview isolado' : isProductionMode ? 'Ambiente editorial' : 'Escopo deste ambiente'}</p>
             <ul className="list-disc space-y-2 pl-4">
-              <li>{isProductionMode ? 'Persistência no Firebase de produção.' : EDITORIAL_DRAFTS_MODE === 'emulator' ? 'Persistência no Firestore Emulator local.' : 'Persistência apenas em memória; o conteúdo não sobrevive ao recarregamento.'}</li>
-              <li>{isProductionMode
-                ? (canPublishInEnvironment ? 'Publicação oficial habilitada por configuração explícita.' : 'Publicação oficial desativada por configuração.')
-                : 'Aprovação e publicação restritas à homologação local.'}</li>
-              <li>{isProductionMode ? (EDITORIAL_MEDIA_CONFIGURED ? 'Mídia própria enviada ao armazenamento durável configurado na publicação.' : 'Mídia durável não configurada para publicação oficial.') : 'Imagens próprias locais; envio durável disponível quando configurado.'}</li>
-              {!isProductionMode && <li>Sem publicação no site oficial ou agendamento.</li>}
+              <li>{isPreviewEnvironment
+                ? 'Persistência no Firebase de homologação, separado da produção.'
+                : isProductionMode ? 'Persistência no Firebase de produção.' : EDITORIAL_DRAFTS_MODE === 'emulator' ? 'Persistência no Firestore Emulator local.' : 'Persistência apenas em memória; o conteúdo não sobrevive ao recarregamento.'}</li>
+              <li>{isPreviewEnvironment
+                ? (canPublishInEnvironment ? 'Publicação habilitada somente neste preview; não altera o site oficial.' : 'Publicação desativada neste preview.')
+                : isProductionMode
+                  ? (canPublishInEnvironment ? 'Publicação oficial habilitada por configuração explícita.' : 'Publicação oficial desativada por configuração.')
+                  : 'Aprovação e publicação restritas à homologação local.'}</li>
+              <li>{isPreviewEnvironment
+                ? (EDITORIAL_MEDIA_CONFIGURED ? 'Imagens próprias usam o Worker e o bucket de homologação.' : 'Mídia durável não configurada para este preview.')
+                : isProductionMode ? (EDITORIAL_MEDIA_CONFIGURED ? 'Mídia própria enviada ao armazenamento durável configurado na publicação.' : 'Mídia durável não configurada para publicação oficial.') : 'Imagens próprias locais; envio durável disponível quando configurado.'}</li>
+              {isPreviewEnvironment && <li>Indexação desativada; dados e mídia permanecem isolados da produção.</li>}
+              {!isProductionMode && !isPreviewEnvironment && <li>Sem publicação no site oficial ou agendamento.</li>}
             </ul>
           </CardContent>
         </Card>
