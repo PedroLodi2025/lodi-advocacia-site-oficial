@@ -42,7 +42,19 @@ export const onRequestGet = async (context: EditorialPagesContext): Promise<Resp
   catch { return htmlResponse('Preview indisponível: configuração incompleta.', 503, 'no-store'); }
   if (!editorialSeoEnabled(context.env)) return notFoundResponse(config.origin);
 
-  const slug = typeof context.params?.slug === 'string' ? context.params.slug : '';
+  const parameterSlug = typeof context.params?.slug === 'string'
+    ? context.params.slug
+    : Array.isArray(context.params?.slug) && context.params.slug.length === 1
+      ? context.params.slug[0]
+      : '';
+  let pathSlug = '';
+  try {
+    const match = new URL(context.request.url).pathname.match(/^\/artigos\/([^/]+)\/?$/);
+    pathSlug = match ? decodeURIComponent(match[1]) : '';
+  } catch {
+    pathSlug = '';
+  }
+  const slug = parameterSlug || pathSlug;
   const publication = await loadPublicEditorialSeo(slug, config);
   if (!publication) return notFoundResponse(config.origin);
 
