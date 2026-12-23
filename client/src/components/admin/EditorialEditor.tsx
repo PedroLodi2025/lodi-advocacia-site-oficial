@@ -1453,7 +1453,9 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
                 })}
               />
               <div className="rounded-md border border-primary/30 bg-primary/5 p-4 text-sm text-muted-foreground">
-                {isProductionMode
+                {isPreviewEnvironment
+                  ? 'A aprovação cria uma publicação somente neste preview protegido. O site oficial não será alterado.'
+                  : isProductionMode
                   ? 'A aprovação e publicação tornam o artigo público no site oficial. Confira o conteúdo e as referências antes de confirmar.'
                   : 'A aprovação cria uma publicação somente no ambiente local de homologação. Nenhuma alteração pública será feita no site oficial.'}
               </div>
@@ -1579,14 +1581,16 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="presentation">
           <div className="w-full max-w-lg rounded-md border border-border bg-card p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="editorial-action-dialog-title">
             <h2 id="editorial-action-dialog-title" className="font-display text-2xl text-foreground">
-              {pendingAction.kind === 'delete' ? 'Excluir rascunho' : pendingAction.kind === 'archive' ? 'Arquivar artigo' : isProductionMode ? 'Aprovar e publicar no site oficial' : 'Aprovar e publicar localmente'}
+              {pendingAction.kind === 'delete' ? 'Excluir rascunho' : pendingAction.kind === 'archive' ? 'Arquivar artigo' : isPreviewEnvironment ? 'Aprovar e publicar no preview' : isProductionMode ? 'Aprovar e publicar no site oficial' : 'Aprovar e publicar localmente'}
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
               {pendingAction.kind === 'delete'
                 ? `Tem certeza de que deseja excluir este rascunho? ${pendingAction.item.title}. Esta ação não poderá ser desfeita.`
                 : pendingAction.kind === 'archive'
                   ? `Retirar este artigo da exibição pública? ${pendingAction.item.title}. O snapshot será preservado como arquivado.`
-                  : isProductionMode
+                  : isPreviewEnvironment
+                    ? `Aprovar e publicar este artigo apenas no preview protegido? ${pendingAction.item.title}. O site oficial não será alterado.`
+                    : isProductionMode
                     ? `Aprovar e publicar este artigo no site oficial? ${pendingAction.item.title}. Ele ficará disponível publicamente até ser arquivado.`
                     : `Aprovar e publicar este artigo no ambiente local de homologação? ${pendingAction.item.title}. Nenhuma publicação será realizada no site oficial.`}
             </p>
