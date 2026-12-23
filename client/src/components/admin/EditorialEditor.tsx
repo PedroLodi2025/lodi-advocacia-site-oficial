@@ -856,7 +856,7 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
     const validationErrors = getEditorialStepIssues(candidate, 4).map(formatEditorialIssue);
     if (validationErrors.length > 0) {
       setErrors(validationErrors);
-      toast({ title: 'Artigo não pode ser aprovado', description: isProductionMode ? 'Corrija os campos indicados antes da aprovação.' : 'Corrija os campos indicados antes da aprovação local.', variant: 'destructive' });
+      toast({ title: 'Artigo não pode ser aprovado', description: isPreviewEnvironment ? 'Corrija os campos indicados antes da aprovação no preview.' : isProductionMode ? 'Corrija os campos indicados antes da aprovação.' : 'Corrija os campos indicados antes da aprovação local.', variant: 'destructive' });
       return;
     }
     setPendingAction({ kind: 'publish', item });
@@ -879,7 +879,7 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
         await deleteEditorialDraft(pendingAction.item.id, store);
         await refreshEditorialList(store);
         if (activeDraftId === pendingAction.item.id) resetEditor();
-        toast({ title: 'Rascunho excluído', description: isProductionMode ? 'O rascunho foi excluído do ambiente editorial.' : 'O artigo foi removido somente do ambiente local.' });
+        toast({ title: 'Rascunho excluído', description: isPreviewEnvironment ? 'O rascunho foi excluído somente do projeto de homologação.' : isProductionMode ? 'O rascunho foi excluído do ambiente editorial.' : 'O artigo foi removido somente do ambiente local.' });
       } else if (pendingAction.kind === 'archive') {
         const owner = user?.id ?? 'admin-local';
         await archiveEditorialPublication(pendingAction.item.slug, owner, store);
@@ -897,10 +897,12 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
           setErrors([]);
         }
         toast({
-          title: isProductionMode ? 'Artigo aprovado e publicado' : 'Artigo aprovado e publicado localmente',
-          description: isProductionMode
-            ? `A versão ${publication.publication_version} foi publicada no ambiente oficial.`
-            : `A versão ${publication.publication_version} está disponível apenas no ambiente de homologação.`,
+          title: isPreviewEnvironment ? 'Artigo publicado no preview' : isProductionMode ? 'Artigo aprovado e publicado' : 'Artigo aprovado e publicado localmente',
+          description: isPreviewEnvironment
+            ? `A versão ${publication.publication_version} está disponível somente no preview protegido.`
+            : isProductionMode
+              ? `A versão ${publication.publication_version} foi publicada no ambiente oficial.`
+              : `A versão ${publication.publication_version} está disponível apenas no ambiente de homologação.`,
         });
       }
       setPendingAction(null);
@@ -917,7 +919,7 @@ const EditorialEditor = ({ initialDraftId, initialStep = 1 }: EditorialEditorPro
 
   const handlePublishCurrentDraft = () => {
     if (!activeDraftId) {
-      toast({ title: 'Rascunho ainda não salvo', description: isProductionMode ? 'Salve o artigo antes de aprovar e publicar.' : 'Salve o artigo antes de aprovar e publicar localmente.', variant: 'destructive' });
+      toast({ title: 'Rascunho ainda não salvo', description: isPreviewEnvironment ? 'Salve o artigo antes de aprovar e publicar no preview.' : isProductionMode ? 'Salve o artigo antes de aprovar e publicar.' : 'Salve o artigo antes de aprovar e publicar localmente.', variant: 'destructive' });
       return;
     }
     const item = drafts.find((candidate) => candidate.id === activeDraftId);

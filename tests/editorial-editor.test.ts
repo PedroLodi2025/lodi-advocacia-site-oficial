@@ -227,6 +227,8 @@ describe('S6-D-C — editor editorial manual', () => {
     assert.match(editor, /Publicação habilitada somente neste preview; não altera o site oficial/);
     assert.match(editor, /A aprovação cria uma publicação somente neste preview protegido\. O site oficial não será alterado/);
     assert.match(editor, /Aprovar e publicar no preview/);
+    assert.match(editor, /Artigo publicado no preview/);
+    assert.match(editor, /está disponível somente no preview protegido/);
     assert.match(editor, /Indexação desativada; dados e mídia permanecem isolados da produção/);
     assert.match(editor, /Nenhuma alteração pública/);
     assert.match(editor, /Lodi Editorial — Agente Editorial Jurídico/);
