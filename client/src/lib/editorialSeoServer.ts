@@ -51,7 +51,7 @@ export const editorialSeoConfigFromEnv = (
   apiBaseUrl: (env.FIRESTORE_API_BASE_URL?.trim() || DEFAULT_FIRESTORE_API_BASE_URL).replace(/\/$/, ''),
   origin: (env.PUBLIC_SITE_ORIGIN?.trim() || PUBLIC_SITE_ORIGIN).replace(/\/$/, ''),
   mediaOrigin: (env.PUBLIC_MEDIA_ORIGIN?.trim() || PUBLIC_MEDIA_ORIGIN).replace(/\/$/, ''),
-  fetchImpl,
+  fetchImpl: (input, init) => fetchImpl(input, init),
   };
 };
 

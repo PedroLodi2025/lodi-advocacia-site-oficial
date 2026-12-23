@@ -13,6 +13,7 @@ import {
   renderEditorialNotFoundPage,
 } from '../client/src/lib/editorialSeo';
 import {
+  editorialSeoConfigFromEnv,
   loadPublicEditorialSeo,
   loadSitemapEditorialPublications,
   type EditorialSeoConfig,
@@ -154,6 +155,23 @@ const fakeAssets = () => ({
 });
 
 describe('S6-D-G-F — SEO inicial e indexação dos artigos editoriais', () => {
+  it('consulta o Firestore sem vincular fetch ao objeto de configuração no runtime do Cloudflare', async () => {
+    const item = publication('artigo-runtime-cloudflare');
+    const state: FakeState = { publications: { [item.slug]: item }, calls: [] };
+    const read = fakeFetch(state);
+    const strictFetch: typeof fetch = function (this: unknown, input, init) {
+      if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
+      return read(input, init);
+    };
+    const config = editorialSeoConfigFromEnv({
+      FIREBASE_PROJECT_ID: 'test-project',
+      FIREBASE_API_KEY: 'test-key',
+    }, strictFetch);
+    assert.equal((await loadPublicEditorialSeo(item.slug, config))?.slug, item.slug);
+    assert.equal(state.calls.length, 2);
+    assert.equal((await loadSitemapEditorialPublications(config)).length, 1);
+  });
+
   it('considera indexável somente snapshot publicado, íntegro, durável e sem conflito histórico', () => {
     const item = publication();
     assert.equal(validateEditorialPublication(item, item.slug).valid, true);
