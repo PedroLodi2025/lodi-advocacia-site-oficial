@@ -132,16 +132,16 @@ describe('S6-D-B — modelo editorial local', () => {
     assert.equal(isValidEditorialTransition('published', 'draft'), false);
   });
 
-  it('centraliza cinco áreas, banners e fontes oficiais sem cadastro por artigo', () => {
+  it('centraliza as áreas, banners e fontes oficiais sem cadastro por artigo', () => {
     assert.deepEqual(Object.keys(LEGAL_AREA_CATALOG).sort(), [
-      'banking', 'consumer', 'family', 'labor', 'previdenciario',
+      'banking', 'consumer', 'digital', 'family', 'labor', 'previdenciario',
     ]);
     for (const area of Object.values(LEGAL_AREA_CATALOG)) {
-      assert.equal(area.sourceIds.length, 4);
+      assert.ok(area.sourceIds.length >= 4);
       assert.equal(area.banner.width, 1200);
       assert.equal(area.banner.height, 800);
       assert.ok(area.sourceIds.every((id) => OFFICIAL_SOURCE_CATALOG[id].url.startsWith('https://')));
-      assert.equal(getEditorialSources(area.id).length, 4);
+      assert.equal(getEditorialSources(area.id).length, area.sourceIds.length);
       assert.match(getEditorialDefaultHero(area.id).src, /^\/images\/banners\//);
     }
   });

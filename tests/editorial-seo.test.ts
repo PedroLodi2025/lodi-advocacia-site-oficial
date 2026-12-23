@@ -381,6 +381,7 @@ describe('S6-D-G-F — SEO inicial e indexação dos artigos editoriais', () => 
       '/servicos/trabalhista', '/servicos/trabalhista/assedio-moral', '/servicos/familia',
       '/servicos/consumidor', '/servicos/consumidor/revisao-de-financiamentos',
       '/servicos/previdenciario', '/servicos/previdenciario/bpc-loas-autismo',
+      '/servicos/digital-cibernetico',
     ]) {
       assert.equal(sitemap.includes(`<loc>${PUBLIC_SITE_ORIGIN}${route}</loc>`), true, `rota ausente: ${route}`);
     }

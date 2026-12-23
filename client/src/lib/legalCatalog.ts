@@ -161,6 +161,48 @@ export const OFFICIAL_SOURCE_CATALOG = {
     url: 'https://www.gov.br/mds/pt-br/acoes-e-programas/beneficio-de-prestacao-continuada-bpc',
     kind: 'government',
   },
+  'digital-lgpd': {
+    id: 'digital-lgpd',
+    label: 'Lei Geral de Proteção de Dados Pessoais — Planalto',
+    url: 'https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709compilado.htm',
+    kind: 'government',
+  },
+  'digital-marco-civil': {
+    id: 'digital-marco-civil',
+    label: 'Marco Civil da Internet — Planalto',
+    url: 'https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2014/lei/l12965.htm',
+    kind: 'government',
+  },
+  'digital-eca': {
+    id: 'digital-eca',
+    label: 'Estatuto da Criança e do Adolescente — Planalto',
+    url: 'https://www.planalto.gov.br/ccivil_03/leis/l8069.htm',
+    kind: 'government',
+  },
+  'digital-cyberbullying': {
+    id: 'digital-cyberbullying',
+    label: 'Lei nº 14.811/2024 — Bullying e cyberbullying — Planalto',
+    url: 'https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2024/lei/l14811.htm',
+    kind: 'government',
+  },
+  'digital-eca-digital': {
+    id: 'digital-eca-digital',
+    label: 'Estatuto Digital da Criança e do Adolescente — Lei nº 15.211/2025 — Planalto',
+    url: 'https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2025/lei/l15211.htm',
+    kind: 'government',
+  },
+  'digital-eca-digital-decree': {
+    id: 'digital-eca-digital-decree',
+    label: 'Decreto nº 12.880/2026 — Planalto',
+    url: 'https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2026/decreto/d12880.htm',
+    kind: 'government',
+  },
+  'digital-anpd-guidance': {
+    id: 'digital-anpd-guidance',
+    label: 'Orientações sobre o ECA Digital — ANPD',
+    url: 'https://www.gov.br/anpd/pt-br/assuntos/eca-digital',
+    kind: 'regulator',
+  },
 } as const satisfies Record<string, OfficialSource>;
 
 export const LEGAL_AREA_CATALOG = {
@@ -242,6 +284,22 @@ export const LEGAL_AREA_CATALOG = {
       accent: 'violet',
       defaultSeoTitle: 'Direito Previdenciário | Lodi Advocacia',
       defaultSeoDescription: 'Informações jurídicas sobre benefícios assistenciais e análise individualizada.',
+    },
+  },
+  digital: {
+    id: 'digital',
+    label: 'Direito Digital e Cibernético',
+    banner: banner('/images/banners/direito-digital-cibernetico.webp', 'Banner institucional de Direito Digital e Cibernético com balança da Justiça, cadeado e escudo digital em preto e dourado'),
+    editorialImages: [
+      editorialImage('/images/legal/analise-documentos.webp', 'Pessoas analisando documentos em uma reunião profissional'),
+      editorialImage('/images/legal/producao-prova.webp', 'Documentos e anotações organizados para análise de uma situação digital'),
+      editorialImage('/images/legal/atuacao-equipe.webp', 'Profissionais conversando sobre documentos em atendimento'),
+    ],
+    sourceIds: ['digital-lgpd', 'digital-marco-civil', 'digital-eca', 'digital-cyberbullying', 'digital-eca-digital', 'digital-eca-digital-decree', 'digital-anpd-guidance'],
+    presentation: {
+      accent: 'gold',
+      defaultSeoTitle: 'Direito Digital e Cibernético | Lodi Advocacia',
+      defaultSeoDescription: 'Informações jurídicas sobre fraudes eletrônicas, privacidade, proteção de dados e segurança de crianças e adolescentes na internet.',
     },
   },
 } as const satisfies Record<LegalAreaId, LegalAreaCatalogEntry>;

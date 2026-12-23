@@ -24,6 +24,7 @@ export const LEGAL_AREA_IDS = [
   'family',
   'consumer',
   'previdenciario',
+  'digital',
 ] as const;
 
 export type LegalAreaId = (typeof LEGAL_AREA_IDS)[number];

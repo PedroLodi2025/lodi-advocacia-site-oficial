@@ -61,6 +61,11 @@ describe("S4 — Conteúdo institucional e canais", () => {
           internalSection: "rights",
           available: false,
         },
+        {
+          futureUrl: "https://lodiadvocacia.com.br/servicos/digital-cibernetico",
+          internalSection: "rights",
+          available: false,
+        },
       ],
     );
   });

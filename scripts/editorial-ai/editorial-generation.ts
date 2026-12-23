@@ -1,7 +1,7 @@
 import type { EditorialAiInput, EditorialAiResult, EditorialField, AssistedBlock } from '../../client/src/lib/editorialAiTypes';
 import { isEditorialAiTheme } from '../../client/src/lib/editorialAiTypes';
 
-const areas = { banking: 'Direito Bancário', consumer: 'Direito do Consumidor', family: 'Direito de Família', labor: 'Direito do Trabalho', previdenciario: 'Direito Previdenciário' } as const;
+const areas = { banking: 'Direito Bancário', consumer: 'Direito do Consumidor', family: 'Direito de Família', labor: 'Direito do Trabalho', previdenciario: 'Direito Previdenciário', digital: 'Direito Digital e Cibernético' } as const;
 const areaIds = Object.keys(areas) as Array<keyof typeof areas>;
 const limits: Record<EditorialField, [number, number]> = {
   title: [5, 180], summary: [20, 500], subtitle: [3, 160], text: [20, 12000], question: [5, 300], answer: [10, 5000],

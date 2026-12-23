@@ -71,7 +71,7 @@ service cloud.firestore {
     // permanece com seu contrato legado e não usa estas funções.
     function isEditorialCategory(value) {
       return value is string
-        && value in ['banking', 'labor', 'family', 'consumer', 'previdenciario'];
+        && value in ['banking', 'labor', 'family', 'consumer', 'previdenciario', 'digital'];
     }
 
     function isEditorialStatus(value) {

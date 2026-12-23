@@ -7,6 +7,7 @@ import {
   bankingAccountBlockPage,
   bankingPage,
   consumerPage,
+  digitalCyberPage,
   financingReviewPage,
   familyPage,
   historicalArticleEditorialMap,
@@ -58,12 +59,14 @@ describe('S6-C1 — página piloto trabalhista', () => {
     assert.match(app, /path="\/privacidade"/);
   });
 
-  it('mantém a navegação local das cinco áreas jurídicas', () => {
+  it('mantém a navegação local das áreas jurídicas institucionais', () => {
     const header = fs.readFileSync(path.join(root, 'client/src/components/Header.tsx'), 'utf8');
     assert.match(header, /navigateToService/);
     assert.match(header, /service\.route/);
     assert.match(header, /scrollToSection\(service\.internalSection\)/);
-    assert.equal(siteConfig.legalAreas.filter((area) => area.route).map((area) => area.key).join(','), 'banking,labor,family,consumer,previdenciario');
+    assert.equal(siteConfig.legalAreas.filter((area) => area.route).map((area) => area.key).join(','), 'banking,labor,family,consumer,previdenciario,digital');
+    assert.equal(siteConfig.legalAreas.find((area) => area.key === 'digital')?.label, 'Direito Digital e Cibernético');
+    assert.equal(siteConfig.legalAreas.find((area) => area.key === 'digital')?.route, '/servicos/digital-cibernetico');
   });
 
   it('implementa as quatro páginas adicionais com o template e ativos locais', () => {
@@ -98,8 +101,37 @@ describe('S6-C1 — página piloto trabalhista', () => {
     assert.match(documentation, /1200 × 800/);
 
     const banners = fs.readdirSync(path.join(root, 'client/public/images/banners')).filter((file) => file.endsWith('.webp'));
-    assert.equal(banners.length, 5);
+    assert.equal(banners.length, 6);
     assert.equal(fs.readdirSync(assetDirectory).filter((file) => file.endsWith('.webp')).length, 15);
+  });
+
+  it('integra Direito Digital ao template, SEO, catálogo, checkout e sitemap', () => {
+    const app = fs.readFileSync(path.join(root, 'client/src/App.tsx'), 'utf8');
+    const header = fs.readFileSync(path.join(root, 'client/src/components/Header.tsx'), 'utf8');
+    const sitemap = fs.readFileSync(path.join(root, 'client/public/sitemap.xml'), 'utf8');
+    const bannerPath = path.join(root, 'client/public', digitalCyberPage.image.src);
+
+    assert.equal(digitalCyberPage.kind, 'service');
+    assert.equal(digitalCyberPage.slug, 'servicos/digital-cibernetico');
+    assert.equal(digitalCyberPage.seo.canonicalPath, '/servicos/digital-cibernetico');
+    assert.equal(digitalCyberPage.relatedArticleCategory, 'Direito Digital e Cibernético');
+    assert.equal(digitalCyberPage.sections.length, 3);
+    assert.equal(digitalCyberPage.faq.length, 4);
+    assert.ok(digitalCyberPage.sources.length >= 4);
+    assert.ok(digitalCyberPage.sections.every((section) => section.image?.src.startsWith('/images/legal/')));
+    assert.ok(fs.existsSync(bannerPath));
+    assert.ok(app.includes('path="/servicos/digital-cibernetico"'));
+    assert.match(header, /siteConfig\.legalAreas/);
+    assert.match(sitemap, /https:\/\/lodiadvocacia\.com\.br\/servicos\/digital-cibernetico/);
+    assert.equal(digitalCyberPage.featuredPublication?.title, 'Escudo Digital para Pais e Teens');
+    assert.equal(digitalCyberPage.featuredPublication?.href, 'https://pay.kiwify.com.br/GtoL4x3');
+    assert.match(digitalCyberPage.featuredPublication?.description ?? '', /informativa voltada a famílias/i);
+    assert.ok(digitalCyberPage.featuredPublication?.cover?.src.endsWith('.webp'));
+    const layout = fs.readFileSync(path.join(root, 'client/src/components/legal/LegalPageLayout.tsx'), 'utf8');
+    assert.match(layout, /Publicação informativa, disponível para leitura independente/);
+    assert.match(layout, /target="_blank"/);
+    assert.match(layout, /rel="noopener noreferrer"/);
+    assert.match(layout, /Clique para acessar o conteúdo/);
   });
 
   it('registra a área previdenciária no rodapé e a pendência da S6-D', () => {

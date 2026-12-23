@@ -75,6 +75,12 @@ export interface LegalPageModel {
     label: string;
     href: string;
   };
+  featuredPublication?: {
+    title: string;
+    description: string;
+    href: string;
+    cover?: { src: string; alt: string };
+  };
   seo: {
     title: string;
     description: string;
@@ -1149,5 +1155,100 @@ export const previdenciarioPage: LegalPageModel = {
     description:
       'Informações jurídicas sobre aposentadorias, benefícios por incapacidade, pensão por morte e BPC/LOAS, com atendimento em Pirassununga e online.',
     canonicalPath: '/servicos/previdenciario',
+  },
+};
+
+export const digitalCyberPage: LegalPageModel = {
+  slug: 'servicos/digital-cibernetico',
+  kind: 'service',
+  title: 'Direito Digital e Cibernético',
+  heroTitleLines: ['Direito Digital', 'e Cibernético'],
+  eyebrow: 'Questões jurídicas no ambiente digital',
+  summary:
+    'Informações iniciais sobre golpes digitais, fraudes eletrônicas, privacidade e proteção de dados, cyberbullying e segurança de crianças e adolescentes na internet. Cada situação depende de análise própria.',
+  image: {
+    src: '/images/banners/direito-digital-cibernetico.webp',
+    alt: 'Balança da Justiça, cadeado e escudo digital em composição institucional preta e dourada',
+    caption: 'Banner institucional autoral de Direito Digital e Cibernético.',
+  },
+  sections: [
+    {
+      eyebrow: 'Golpes e fraudes eletrônicas',
+      heading: 'Registros digitais podem ajudar a compreender o que aconteceu',
+      image: {
+        src: '/images/legal/analise-documentos.webp',
+        alt: 'Pessoas analisando documentos em uma reunião profissional',
+      },
+      paragraphs: [
+        'Mensagens falsas, perfis ou contas invadidas, pagamentos não reconhecidos e outras fraudes podem envolver plataformas, instituições financeiras e diferentes registros eletrônicos. A análise depende da sequência dos fatos e dos documentos disponíveis.',
+        'Comprovantes, protocolos, conversas e endereços eletrônicos podem ser úteis para organizar o relato. Preserve os arquivos com segurança e evite publicar dados pessoais ou credenciais em espaços abertos.',
+      ],
+    },
+    {
+      eyebrow: 'Privacidade e proteção de dados',
+      heading: 'O uso de dados pessoais precisa ser avaliado em seu contexto',
+      image: {
+        src: '/images/legal/producao-prova.webp',
+        alt: 'Documentos e anotações organizados para análise de uma situação digital',
+      },
+      paragraphs: [
+        'A coleta, o armazenamento e o compartilhamento de dados no ambiente digital podem envolver direitos e deveres previstos em diferentes normas. A aplicação da legislação depende, entre outros fatores, do tipo de dado, da finalidade, de quem realiza o tratamento e das circunstâncias concretas.',
+        'Políticas de privacidade, avisos recebidos, solicitações feitas e respostas da organização podem ajudar a entender a situação. Nem todo tratamento de dados é irregular; é necessário examinar o caso e a regra aplicável.',
+      ],
+    },
+    {
+      eyebrow: 'Infância e adolescência no ambiente digital',
+      heading: 'Cyberbullying e exposição de crianças e adolescentes exigem cuidado',
+      image: {
+        src: '/images/legal/atuacao-equipe.webp',
+        alt: 'Profissionais conversando sobre documentos em um atendimento',
+      },
+      paragraphs: [
+        'A intimidação repetida por meios digitais, a exposição de imagens e outras situações online podem afetar crianças e adolescentes. O enquadramento jurídico depende dos fatos, do conteúdo, das pessoas envolvidas e das normas pertinentes.',
+        'Quando for seguro, preserve registros e endereços das publicações sem redistribuir conteúdo sensível, procure apoio de um adulto de confiança e utilize os canais adequados da plataforma e das autoridades. Situações concretas podem exigir orientação individual.',
+      ],
+    },
+  ],
+  faq: [
+    {
+      question: 'O que devo guardar depois de um golpe digital?',
+      answer: 'Comprovantes, protocolos, mensagens, endereços eletrônicos e registros de contato podem ajudar a organizar os fatos. Guarde cópias em local seguro, não compartilhe senhas e procure a instituição envolvida pelos canais oficiais. A utilidade de cada registro depende do caso.',
+    },
+    {
+      question: 'Qualquer uso de dados pessoais na internet é ilegal?',
+      answer: 'Não necessariamente. A avaliação considera a finalidade, a base legal, a transparência, a necessidade e as circunstâncias do tratamento, entre outros aspectos previstos na legislação. A conclusão depende da situação concreta.',
+    },
+    {
+      question: 'O que fazer diante de cyberbullying ou exposição de imagens?',
+      answer: 'Procure apoio de um adulto de confiança quando envolver criança ou adolescente, preserve os registros com cuidado sem republicar o conteúdo e considere os canais da plataforma e das autoridades competentes. O encaminhamento adequado depende do conteúdo e dos fatos.',
+    },
+    {
+      question: 'Uma fraude eletrônica garante indenização?',
+      answer: 'Não há resultado automático. Eventual responsabilidade depende da análise dos fatos, dos participantes, dos registros e das normas aplicáveis ao caso.',
+    },
+  ],
+  relatedArticleCategory: 'Direito Digital e Cibernético',
+  sources: [
+    { label: 'Lei Geral de Proteção de Dados Pessoais — Planalto', url: 'https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709compilado.htm', kind: 'government' },
+    { label: 'Marco Civil da Internet — Planalto', url: 'https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2014/lei/l12965.htm', kind: 'government' },
+    { label: 'Estatuto da Criança e do Adolescente — Planalto', url: 'https://www.planalto.gov.br/ccivil_03/leis/l8069.htm', kind: 'government' },
+    { label: 'Lei nº 14.811/2024 — Planalto', url: 'https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2024/lei/l14811.htm', kind: 'government' },
+    { label: 'Estatuto Digital da Criança e do Adolescente — Lei nº 15.211/2025 — Planalto', url: 'https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2025/lei/l15211.htm', kind: 'government' },
+    { label: 'Decreto nº 12.880/2026 — Planalto', url: 'https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2026/decreto/d12880.htm', kind: 'government' },
+    { label: 'Orientações sobre o ECA Digital — ANPD', url: 'https://www.gov.br/anpd/pt-br/assuntos/eca-digital', kind: 'government' },
+  ],
+  featuredPublication: {
+    title: 'Escudo Digital para Pais e Teens',
+    description: 'Publicação informativa voltada a famílias.',
+    href: 'https://pay.kiwify.com.br/GtoL4x3',
+    cover: {
+      src: '/images/publications/escudo-digital-pais-e-teens.webp',
+      alt: 'Capa do e-book Escudo Digital para Pais e Teens, com uma família protegida por um escudo e símbolos de segurança digital',
+    },
+  },
+  seo: {
+    title: 'Direito Digital e Cibernético em Pirassununga | Lodi Advocacia',
+    description: 'Informações jurídicas sobre golpes digitais, fraudes eletrônicas, privacidade, proteção de dados, cyberbullying e segurança de crianças e adolescentes na internet.',
+    canonicalPath: '/servicos/digital-cibernetico',
   },
 };

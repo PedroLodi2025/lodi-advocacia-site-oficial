@@ -12,6 +12,7 @@ const servicePaths = {
   family: '/servicos/familia',
   consumer: '/servicos/consumidor',
   previdenciario: '/servicos/previdenciario',
+  digital: '/servicos/digital-cibernetico',
 } as const;
 
 const mapSourceKind = (kind: 'government' | 'court' | 'regulator'): 'government' | 'court' | 'document' =>

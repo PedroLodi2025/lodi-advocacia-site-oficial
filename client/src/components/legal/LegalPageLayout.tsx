@@ -174,6 +174,21 @@ const LegalPageLayout = ({ page }: LegalPageLayoutProps) => {
             </div>
           ) : null}
 
+          {page.featuredPublication ? (
+            <aside className="legal-page__featured-publication" aria-labelledby="legal-featured-publication-title">
+              {page.featuredPublication.cover ? <img className="legal-page__featured-publication-cover" src={page.featuredPublication.cover.src} alt={page.featuredPublication.cover.alt} width="984" height="1505" loading="lazy" decoding="async" /> : null}
+              <div className="legal-page__featured-publication-copy">
+                <p className="legal-page__eyebrow">Leitura para famílias</p>
+                <h2 id="legal-featured-publication-title">{page.featuredPublication.title}</h2>
+                <p>{page.featuredPublication.description}</p>
+                <p className="legal-page__featured-publication-note">Publicação informativa, disponível para leitura independente.</p>
+              </div>
+              <a className="legal-page__featured-publication-link" href={page.featuredPublication.href} target="_blank" rel="noopener noreferrer">
+                Clique para acessar o conteúdo <ExternalLink aria-hidden="true" size={15} />
+              </a>
+            </aside>
+          ) : null}
+
           {page.relatedArticleCategory ? (
             <RelatedArticles
               category={page.relatedArticleCategory}

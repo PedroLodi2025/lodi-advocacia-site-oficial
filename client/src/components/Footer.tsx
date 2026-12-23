@@ -29,7 +29,7 @@ const Footer = () => {
             </div>
 
             <p className="mt-6 max-w-md text-sm leading-relaxed text-muted-foreground">
-              Exercício da Advocacía nas àreas do Direito Bancário, Direito do Trabalho, Direito de Família, Direito do Consumidor e Direito Previdenciário,
+              Exercício da Advocacia nas áreas do Direito Bancário, Direito do Trabalho, Direito de Família, Direito do Consumidor, Direito Previdenciário e Direito Digital e Cibernético,
               com comunicação ética, clara e responsável.
             </p>
 

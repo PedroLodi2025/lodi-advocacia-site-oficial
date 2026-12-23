@@ -99,6 +99,14 @@ export const siteConfig = {
       available: false,
       route: "/servicos/previdenciario",
     },
+    {
+      key: "digital",
+      label: "Direito Digital e Cibernético",
+      futureUrl: "https://lodiadvocacia.com.br/servicos/digital-cibernetico",
+      internalSection: "rights",
+      available: false,
+      route: "/servicos/digital-cibernetico",
+    },
   ] satisfies LegalAreaLink[],
   video: {
     youtubeEmbedUrl: "https://www.youtube-nocookie.com/embed/qYafoUPdklQ?si=4hhwuMAHU2xtLSIg",

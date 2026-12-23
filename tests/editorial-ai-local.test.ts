@@ -603,7 +603,7 @@ it('sugere somente áreas jurídicas existentes e rejeita categorias inventadas'
   const input = parseEditorialInput({ operation: 'category', area: 'family', theme: 'BPC LOAS para crianças com autismo' });
   assert.ok(input);
   const result = await generateEditorial(input, async (instruction, data) => {
-    assert.match(instruction, /banking, consumer, family, labor, previdenciario/);
+    assert.match(instruction, /banking, consumer, family, labor, previdenciario, digital/);
     assert.equal((data as { area_atual: string }).area_atual, 'family');
     return { category_id: 'previdenciario' };
   });

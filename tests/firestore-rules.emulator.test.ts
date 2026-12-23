@@ -488,6 +488,14 @@ describe('S2-B-FIX — Regras reais do Firestore no Emulator Suite', () => {
 });
 
 describe('S6-D-B — Regras das coleções editoriais no Emulator Suite', () => {
+  it('aceita a nova categoria digital para administrador no projeto isolado', async () => {
+    const draft = validEditorialDraft('draft', 1, { category_id: 'digital' });
+    await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', 'rascunho-digital-sintetico'), draft));
+    const read = await assertSucceeds(getDoc(doc(adminDb(), 'editorial_articles', 'rascunho-digital-sintetico')));
+    assert.equal(read.data()?.category_id, 'digital');
+    await assertFails(getDoc(doc(anonDb(), 'editorial_articles', 'rascunho-digital-sintetico')));
+  });
+
   it('mantém rascunhos e revisões invisíveis para visitantes e usuários comuns', async () => {
     await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', 'draft-sintetico'), validEditorialDraft()));
 

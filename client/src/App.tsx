@@ -17,6 +17,7 @@ import {
   bankingAccountBlockPage,
   bankingPage,
   consumerPage,
+  digitalCyberPage,
   familyPage,
   financingReviewPage,
   previdenciarioPage,
@@ -64,6 +65,9 @@ const App = () => (
         </Route>
         <Route path="/servicos/previdenciario">
           {() => <LegalPageLayout page={previdenciarioPage} />}
+        </Route>
+        <Route path="/servicos/digital-cibernetico">
+          {() => <LegalPageLayout page={digitalCyberPage} />}
         </Route>
         <Route>
           <NotFound />

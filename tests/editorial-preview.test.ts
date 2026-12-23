@@ -39,6 +39,18 @@ const completeDraft = (): EditorialArticleDraft => {
 };
 
 describe('S6-D-D — pré-visualização e renderização editorial', () => {
+  it('usa a categoria digital no banner, breadcrumb e fontes do catálogo', () => {
+    const draft = createInitialEditorialDraft('digital');
+    const page = buildEditorialPreviewPage(draft);
+
+    assert.equal(page.navigation?.parent.href, '/servicos/digital-cibernetico');
+    assert.equal(page.relatedArticleCategory, 'Direito Digital e Cibernético');
+    assert.equal(page.image.src, LEGAL_AREA_CATALOG.digital.banner.src);
+    assert.equal(page.sources.length, LEGAL_AREA_CATALOG.digital.sourceIds.length);
+    assert.equal(page.sections.length, 3);
+    assert.equal(page.faq.length, 4);
+  });
+
   it('adapta o rascunho ao LegalPageLayout sem criar um segundo template', () => {
     const draft = completeDraft();
     const page = buildEditorialPreviewPage(draft);
