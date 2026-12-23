@@ -44,6 +44,7 @@ import { createFirestoreDraftStore } from '../client/src/lib/editorialDrafts';
 const PROJECT_ID = process.env.FIRESTORE_RULES_TEST_PROJECT_ID ?? 'demo-lodi-advocacia-tests';
 const FIRESTORE_HOST = '127.0.0.1';
 const FIRESTORE_PORT = Number(process.env.FIRESTORE_RULES_TEST_PORT ?? '18085');
+const RULES_FILE = process.env.FIRESTORE_RULES_PROFILE === 'preview' ? 'firestore.preview.rules' : 'firestore.rules';
 const MANUAL_PROJECT_ID = 'demo-lodi-advocacia';
 const MANUAL_FIRESTORE_PORT = 8085;
 
@@ -235,7 +236,7 @@ const anonDb = () => testEnv.unauthenticatedContext().firestore();
 
 before(async () => {
   assertTestIsolation();
-  const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+  const rules = fs.readFileSync(path.resolve(process.cwd(), RULES_FILE), 'utf8');
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
     firestore: { rules, host: FIRESTORE_HOST, port: FIRESTORE_PORT },
@@ -778,6 +779,32 @@ describe('S6-D-B — Regras das coleções editoriais no Emulator Suite', () => 
     assert.equal(draft.data()?.hero.src, durable.hero.src);
     assert.equal(draft.data()?.revision, local.revision);
     assert.equal(draft.data()?.reviewed_by, ADMIN_UID);
+  });
+
+  it('aceita a URL do Worker apenas quando carrega as Rules específicas de preview', async () => {
+    const draftId = 'draft-preview-media';
+    const slug = 'publicacao-preview-media';
+    const local = localEditorialDraft(slug);
+    await assertSucceeds(setDoc(doc(adminDb(), 'editorial_articles', draftId), local));
+    const preview = durableEditorialDraft(local);
+    const toPreviewUrl = (asset: Record<string, any>): { kind: string; src: string; [key: string]: any } => ({
+      ...asset,
+      kind: asset.kind,
+      src: asset.src.replace(
+        'https://media.lodiadvocacia.com.br',
+        'https://editorial-preview.lodi-advocacia.pages.dev',
+      ),
+    });
+    preview.hero = toPreviewUrl(preview.hero);
+    preview.blocks = preview.blocks.map((block: Record<string, any>) => ({ ...block, image: toPreviewUrl(block.image) }));
+    preview.seo = { ...preview.seo, og_image: toPreviewUrl(preview.seo.og_image) };
+    const publish = publishWithPromotion(adminDb(), draftId, preview);
+    if (RULES_FILE === 'firestore.preview.rules') {
+      await assertSucceeds(publish);
+      assert.equal((await assertSucceeds(getDoc(doc(anonDb(), 'editorial_publications', slug)))).data()?.status, 'published');
+    } else {
+      await assertFails(publish);
+    }
   });
 
   it('promove ativos locais no payload máximo sem estourar o orçamento de expressões', async () => {

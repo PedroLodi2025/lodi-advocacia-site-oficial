@@ -61,6 +61,21 @@ const receipt = (): EditorialResearchReceipt => ({
 });
 
 describe('S6-D-G-C — preparação local de mídia e referências', () => {
+  it('aceita mídia durável no host exato do preview isolado', async () => {
+    const bucket = new FakeBucket();
+    const article = draft();
+    let committed = false;
+    const prepared = await prepareEditorialPublication(
+      'draft-ficticio', article, 'admin-ficticio', null,
+      r2EditorialMediaPreparation(bucket, 'https://editorial-preview.lodi-advocacia.pages.dev'),
+      async () => { committed = true; },
+      async () => new Blob([webp], { type: 'image/webp' }),
+    );
+    assert.equal(committed, true);
+    assert.match(prepared.blocks[0].image.src, /^https:\/\/editorial-preview\.lodi-advocacia\.pages\.dev\/v1\/media\/artigos\/editorial\/[0-9a-f]{64}\.webp$/);
+    assert.equal(prepared.blocks[0].image.kind, 'r2');
+  });
+
   it('prepara imagem própria em estágio privado, retoma após falha e não duplica objetos', async () => {
     Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
     const bucket = new FakeBucket();

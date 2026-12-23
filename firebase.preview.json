@@ -5,6 +5,6 @@
     }
   },
   "firestore": {
-    "rules": "firestore.rules"
+    "rules": "firestore.preview.rules"
   }
 }

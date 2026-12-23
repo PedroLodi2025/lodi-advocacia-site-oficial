@@ -13,7 +13,8 @@
 #
 # Projeto e porta exclusivos da suíte: demo-lodi-advocacia-tests:18085.
 # O ambiente manual usa demo-lodi-advocacia:8085 e nunca é limpo por este
-# script.
+# script. A suíte roda em processos sequenciais com regras gerais e regras
+# isoladas do preview para validar o host de mídia de homologação.
 
 set -euo pipefail
 
@@ -53,4 +54,4 @@ exec npx firebase emulators:exec \
   --config firebase.test.json \
   --project "$TEST_PROJECT_ID" \
   --only firestore \
-  "node --import tsx --test-reporter spec --test tests/firestore-rules.emulator.test.ts"
+  "node --import tsx --test-reporter spec --test tests/firestore-rules.emulator.test.ts && FIRESTORE_RULES_PROFILE=preview node --import tsx --test-reporter spec --test tests/firestore-rules.emulator.test.ts"

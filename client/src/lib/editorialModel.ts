@@ -26,6 +26,7 @@ export interface EditorialValidationResult {
 const MAX_FAQ_ITEMS = 20;
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ARTICLE_PATH_PATTERN = /^\/artigos\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const PREVIEW_MEDIA_ASSET_PATTERN = /^https:\/\/editorial-preview\.lodi-advocacia\.pages\.dev\/v1\/media\/artigos\/editorial\/[0-9a-f]{64}\.webp$/;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -67,7 +68,8 @@ const validateAsset = (value: unknown, path: string, issues: EditorialValidation
   }
 
   const srcOk = typeof value.src === 'string'
-    && (value.src.startsWith('/') || value.src.startsWith('https://media.lodiadvocacia.com.br/'))
+    && (value.src.startsWith('/') || value.src.startsWith('https://media.lodiadvocacia.com.br/')
+      || PREVIEW_MEDIA_ASSET_PATTERN.test(value.src))
     && !value.src.startsWith('//');
   if (!srcOk) add(issues, `${path}.src`, 'deve ser um caminho local ou URL HTTPS pública do domínio de mídia');
   validateString(value.alt, `${path}.alt`, issues, 5, 300);
