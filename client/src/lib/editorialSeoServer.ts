@@ -36,7 +36,7 @@ export const editorialSeoConfigFromEnv = (
   apiKey: env.FIREBASE_API_KEY?.trim() || '',
   apiBaseUrl: (env.FIRESTORE_API_BASE_URL?.trim() || DEFAULT_FIRESTORE_API_BASE_URL).replace(/\/$/, ''),
   origin: (env.PUBLIC_SITE_ORIGIN?.trim() || PUBLIC_SITE_ORIGIN).replace(/\/$/, ''),
-  fetchImpl,
+  fetchImpl: (input, init) => fetchImpl(input, init),
 });
 
 interface FirestoreRestDocument {
