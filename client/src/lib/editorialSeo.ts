@@ -22,10 +22,10 @@ const escapeHtml = (value: string): string => value
 
 const escapeXml = escapeHtml;
 
-const isDurableEditorialAsset = (asset: EditorialAssetReference): boolean => {
+const isDurableEditorialAsset = (asset: EditorialAssetReference, mediaOrigin = PUBLIC_MEDIA_ORIGIN): boolean => {
   if (!asset || typeof asset !== 'object' || typeof asset.src !== 'string') return false;
   if (asset.kind === 'r2') {
-    return asset.src.startsWith(`${PUBLIC_MEDIA_ORIGIN}/v1/media/artigos/`);
+    return asset.src.startsWith(`${mediaOrigin}/v1/media/artigos/`);
   }
   if (asset.kind === 'local') {
     return asset.src.startsWith('/')
@@ -39,6 +39,7 @@ export const isPubliclyAvailableEditorialPublication = (
   value: unknown,
   documentId?: string,
   legacy: LegacyArticleLike[] = [],
+  mediaOrigin = PUBLIC_MEDIA_ORIGIN,
 ): value is EditorialPublication => {
   if (!isVisibleEditorialPublication(value, documentId)) return false;
   if (conflictsWithLegacyArticle(value, legacy)) return false;
@@ -47,7 +48,7 @@ export const isPubliclyAvailableEditorialPublication = (
     ...value.blocks.map((block) => block.image),
     ...(value.seo.og_image ? [value.seo.og_image] : []),
   ];
-  return assets.every(isDurableEditorialAsset);
+  return assets.every(asset => isDurableEditorialAsset(asset, mediaOrigin));
 };
 
 const absoluteUrl = (value: string, origin: string): string => {
@@ -59,9 +60,10 @@ const absoluteUrl = (value: string, origin: string): string => {
 export const publicationSocialImage = (
   publication: EditorialPublication,
   origin = PUBLIC_SITE_ORIGIN,
+  mediaOrigin = PUBLIC_MEDIA_ORIGIN,
 ): { src: string; alt: string } => {
   const preferred = publication.seo.og_image ?? publication.hero;
-  const selected = preferred && isDurableEditorialAsset(preferred)
+  const selected = preferred && isDurableEditorialAsset(preferred, mediaOrigin)
     ? preferred
     : getLegalAreaCatalogEntry(publication.category_id).banner;
   return { src: absoluteUrl(selected.src, origin), alt: selected.alt };
@@ -73,9 +75,10 @@ const timestampToIso = (timestamp: { seconds: number; nanoseconds?: number }): s
 export const buildEditorialJsonLd = (
   publication: EditorialPublication,
   origin = PUBLIC_SITE_ORIGIN,
+  mediaOrigin = PUBLIC_MEDIA_ORIGIN,
 ): Record<string, unknown> => {
   const canonical = `${origin}${publication.seo.canonical_path}`;
-  const socialImage = publicationSocialImage(publication, origin);
+  const socialImage = publicationSocialImage(publication, origin, mediaOrigin);
   const category = getLegalAreaCatalogEntry(publication.category_id);
   return {
     '@context': 'https://schema.org',
@@ -101,11 +104,12 @@ export const buildEditorialJsonLd = (
 export const buildEditorialSeoHead = (
   publication: EditorialPublication,
   origin = PUBLIC_SITE_ORIGIN,
+  mediaOrigin = PUBLIC_MEDIA_ORIGIN,
 ): string => {
   const canonical = `${origin}${publication.seo.canonical_path}`;
-  const socialImage = publicationSocialImage(publication, origin);
+  const socialImage = publicationSocialImage(publication, origin, mediaOrigin);
   const category = getLegalAreaCatalogEntry(publication.category_id);
-  const jsonLd = JSON.stringify(buildEditorialJsonLd(publication, origin)).replace(/</g, '\\u003c');
+  const jsonLd = JSON.stringify(buildEditorialJsonLd(publication, origin, mediaOrigin)).replace(/</g, '\\u003c');
   return [
     `<title>${escapeHtml(publication.seo.title)}</title>`,
     `<meta name="description" content="${escapeHtml(publication.seo.description)}" />`,
@@ -138,8 +142,11 @@ export const injectEditorialSeo = (
   template: string,
   publication: EditorialPublication,
   origin = PUBLIC_SITE_ORIGIN,
+  indexingEnabled = true,
+  mediaOrigin = PUBLIC_MEDIA_ORIGIN,
 ): string => {
-  const head = buildEditorialSeoHead(publication, origin);
+  const head = buildEditorialSeoHead(publication, origin, mediaOrigin)
+    .replace('<meta name="robots" content="index,follow" />', `<meta name="robots" content="${indexingEnabled ? 'index,follow' : 'noindex,nofollow'}" />`);
   const cleaned = template
     .replace(/<title>[\s\S]*?<\/title>/i, '')
     .replace(/<meta\b[^>]*\bname=["']description["'][^>]*>/gi, '')

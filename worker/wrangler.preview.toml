@@ -1,0 +1,22 @@
+name = "lodi-editorial-preview-media"
+main = "src/index.ts"
+compatibility_date = "2026-12-14"
+
+# O Worker permanece inacessível até a habilitação controlada do Pages preview.
+workers_dev = false
+preview_urls = false
+
+[vars]
+MEDIA_API_ENABLED = "true"
+EDITORIAL_ENVIRONMENT = "preview"
+FIREBASE_PROJECT_ID = "lodi-editorial-preview-79fd5"
+PREVIEW_SITE_ORIGIN = "https://editorial-preview.lodi-advocacia.pages.dev"
+PREVIEW_MEDIA_ORIGIN = "https://lodi-editorial-preview-media.pedro-lodi-adv.workers.dev"
+ALLOWED_ORIGINS = "https://editorial-preview.lodi-advocacia.pages.dev"
+ADMIN_EMERGENCY_BLOCK_UIDS = ""
+UPLOAD_RATE_LIMIT = "20"
+UPLOAD_RATE_WINDOW_SECONDS = "60"
+
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "lodiadvocacia-editorial-preview"

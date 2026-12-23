@@ -36,7 +36,21 @@ const json = (
     },
   });
 
-const enabled = (env: MediaWorkerEnv): boolean => env.MEDIA_API_ENABLED === 'true';
+const enabled = (env: MediaWorkerEnv, requestUrl?: string): boolean => {
+  if (env.MEDIA_API_ENABLED !== 'true') return false;
+  if (env.EDITORIAL_ENVIRONMENT !== 'preview') return true;
+  try {
+    const site = new URL(env.PREVIEW_SITE_ORIGIN || '');
+    const media = new URL(env.PREVIEW_MEDIA_ORIGIN || '');
+    return Boolean(env.MEDIA_BUCKET)
+      && !!env.FIREBASE_PROJECT_ID && env.FIREBASE_PROJECT_ID !== 'lodiadvocacia-79fd5'
+      && site.protocol === 'https:' && media.protocol === 'https:'
+      && !site.hostname.endsWith('lodiadvocacia.com.br')
+      && !media.hostname.endsWith('lodiadvocacia.com.br')
+      && env.ALLOWED_ORIGINS === site.origin
+      && (!requestUrl || new URL(requestUrl).origin === media.origin);
+  } catch { return false; }
+};
 
 const uploadRateState = new Map<string, { count: number; resetAt: number }>();
 
@@ -301,7 +315,7 @@ export const handleRequest = async (
     return new Response(null, { status: 204, headers: corsHeaders(env, origin) });
   }
   if (origin && !isAllowedOrigin(env, origin)) return json({ error: 'cors_forbidden' }, 403, env, origin);
-  if (!enabled(env)) return json({ error: 'media_disabled' }, 503, env, origin);
+  if (!enabled(env, request.url)) return json({ error: 'media_disabled' }, 503, env, origin);
 
   if (url.pathname === '/v1/media/articles' && request.method === 'POST') {
     if (!origin || !isAllowedOrigin(env, origin)) return json({ error: 'cors_forbidden' }, 403, env, origin);

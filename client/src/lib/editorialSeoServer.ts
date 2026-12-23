@@ -1,4 +1,5 @@
-import { PUBLIC_SITE_ORIGIN, isPubliclyAvailableEditorialPublication } from './editorialSeo';
+import { PUBLIC_MEDIA_ORIGIN, PUBLIC_SITE_ORIGIN, isPubliclyAvailableEditorialPublication } from './editorialSeo';
+import { PRODUCTION_MEDIA_ORIGIN, PRODUCTION_SITE_ORIGIN, requirePreviewOrigin, requirePreviewProject } from './previewEnvironment';
 import {
   isVisibleEditorialPublication,
   type LegacyArticleLike,
@@ -11,6 +12,9 @@ export interface EditorialSeoRuntimeEnv {
   FIREBASE_API_KEY?: string;
   FIRESTORE_API_BASE_URL?: string;
   PUBLIC_SITE_ORIGIN?: string;
+  PUBLIC_MEDIA_ORIGIN?: string;
+  EDITORIAL_ENVIRONMENT?: string;
+  EDITORIAL_INDEXING_ENABLED?: string;
 }
 
 export interface EditorialSeoConfig {
@@ -18,6 +22,7 @@ export interface EditorialSeoConfig {
   apiKey: string;
   apiBaseUrl: string;
   origin: string;
+  mediaOrigin?: string;
   fetchImpl: typeof fetch;
 }
 
@@ -31,13 +36,24 @@ export const editorialSeoEnabled = (env: EditorialSeoRuntimeEnv): boolean =>
 export const editorialSeoConfigFromEnv = (
   env: EditorialSeoRuntimeEnv,
   fetchImpl: typeof fetch = fetch,
-): EditorialSeoConfig => ({
+): EditorialSeoConfig => {
+  if (env.EDITORIAL_ENVIRONMENT === 'preview') {
+    requirePreviewProject(env.FIREBASE_PROJECT_ID);
+    requirePreviewOrigin(env.PUBLIC_SITE_ORIGIN, PRODUCTION_SITE_ORIGIN, 'PUBLIC_SITE_ORIGIN');
+    requirePreviewOrigin(env.PUBLIC_MEDIA_ORIGIN, PRODUCTION_MEDIA_ORIGIN, 'PUBLIC_MEDIA_ORIGIN');
+    if (!env.FIREBASE_API_KEY?.trim()) throw new Error('Preview: configure FIREBASE_API_KEY nas Pages Functions.');
+    if (!['true', 'false'].includes(env.EDITORIAL_PUBLICATIONS_ENABLED || '')
+      || env.EDITORIAL_INDEXING_ENABLED !== 'false') throw new Error('Preview: configure as flags de publicação e indexação explicitamente.');
+  }
+  return {
   projectId: env.FIREBASE_PROJECT_ID?.trim() || DEFAULT_FIREBASE_PROJECT_ID,
   apiKey: env.FIREBASE_API_KEY?.trim() || '',
   apiBaseUrl: (env.FIRESTORE_API_BASE_URL?.trim() || DEFAULT_FIRESTORE_API_BASE_URL).replace(/\/$/, ''),
   origin: (env.PUBLIC_SITE_ORIGIN?.trim() || PUBLIC_SITE_ORIGIN).replace(/\/$/, ''),
+  mediaOrigin: (env.PUBLIC_MEDIA_ORIGIN?.trim() || PUBLIC_MEDIA_ORIGIN).replace(/\/$/, ''),
   fetchImpl,
-});
+  };
+};
 
 interface FirestoreRestDocument {
   name?: unknown;
@@ -158,10 +174,10 @@ export const loadPublicEditorialSeo = async (
   if (!config.apiKey || !SLUG_PATTERN.test(slug) || slug.length > 120) return null;
   const record = await fetchEditorialDocument(slug, config);
   if (!record || !isVisibleEditorialPublication(record.data, slug)) return null;
-  if (!isPubliclyAvailableEditorialPublication(record.data, slug)) return null;
+  if (!isPubliclyAvailableEditorialPublication(record.data, slug, [], config.mediaOrigin)) return null;
   const legacy = await queryLegacyArticles(config);
   if (!legacy) return null;
-  return isPubliclyAvailableEditorialPublication(record.data, slug, legacy) ? record.data : null;
+  return isPubliclyAvailableEditorialPublication(record.data, slug, legacy, config.mediaOrigin) ? record.data : null;
 };
 
 export const loadSitemapEditorialPublications = async (
@@ -171,10 +187,10 @@ export const loadSitemapEditorialPublications = async (
   const records = await queryPublishedEditorialPublications(config);
   if (!records) return [];
   const candidates = records.flatMap((record) =>
-    isPubliclyAvailableEditorialPublication(record.data, record.id) ? [record.data] : []);
+    isPubliclyAvailableEditorialPublication(record.data, record.id, [], config.mediaOrigin) ? [record.data] : []);
   if (candidates.length === 0) return [];
   const legacy = await queryLegacyArticles(config);
   if (!legacy) return [];
   return candidates.filter((publication) =>
-    isPubliclyAvailableEditorialPublication(publication, publication.slug, legacy));
+    isPubliclyAvailableEditorialPublication(publication, publication.slug, legacy, config.mediaOrigin));
 };

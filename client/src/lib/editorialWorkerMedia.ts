@@ -2,7 +2,6 @@ import { auth } from './firebase';
 import { mediaConfig } from './mediaUpload';
 import { getEditorialMediaKey } from './editorialMedia';
 import {
-  PUBLIC_MEDIA_ORIGIN,
   localEditorialMediaPreparation,
   verifyEditorialImageBytes,
   type EditorialMediaPreparation,
@@ -38,7 +37,7 @@ const assertStageResponse = (payload: unknown, draftId: string): { key: string; 
   return { key: data.key as string, publicKey: data.publicKey as string };
 };
 
-const assertPromoteResponse = (payload: unknown, publicKey: string): string => {
+const assertPromoteResponse = (payload: unknown, publicKey: string, apiBaseUrl: string): string => {
   const data = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
   if (typeof data.url !== 'string') throw new Error('Resposta inválida da promoção de mídia editorial.');
   let url: URL;
@@ -50,7 +49,8 @@ const assertPromoteResponse = (payload: unknown, publicKey: string): string => {
   if (url.username || url.password || url.search || url.hash || url.pathname !== `/v1/media/${publicKey}`) {
     throw new Error('Resposta inválida da promoção de mídia editorial.');
   }
-  return `${PUBLIC_MEDIA_ORIGIN}/v1/media/${publicKey}`;
+  if (url.origin !== apiBaseUrl) throw new Error('Resposta de mídia fora do ambiente configurado.');
+  return `${apiBaseUrl}/v1/media/${publicKey}`;
 };
 
 export const workerEditorialMediaPreparation = (options: EditorialWorkerMediaOptions): EditorialMediaPreparation => {
@@ -98,7 +98,7 @@ export const workerEditorialMediaPreparation = (options: EditorialWorkerMediaOpt
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key, publicKey }),
       });
-      return assertPromoteResponse(payload, publicKey);
+      return assertPromoteResponse(payload, publicKey, apiBaseUrl);
     },
   };
 };

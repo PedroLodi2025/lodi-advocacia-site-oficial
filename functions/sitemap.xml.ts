@@ -29,6 +29,11 @@ const xmlResponse = (body: string, status = 200): Response => new Response(body,
 });
 
 export const onRequestGet = async (context: SitemapPagesContext): Promise<Response> => {
+  if (context.env.EDITORIAL_ENVIRONMENT === 'preview') {
+    try { editorialSeoConfigFromEnv(context.env); }
+    catch { return xmlResponse('Preview indisponível: configuração incompleta.', 503); }
+    return xmlResponse('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>');
+  }
   if (!context.env.ASSETS) return xmlResponse('Serviço temporariamente indisponível.', 503);
   const assetUrl = new URL('/sitemap.xml', context.request.url).toString();
   const assetResponse = await context.env.ASSETS.fetch(new Request(assetUrl, { method: 'GET' }));

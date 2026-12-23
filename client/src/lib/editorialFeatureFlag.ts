@@ -6,6 +6,8 @@
  * incompleta. A publicação oficial exige autorização própria, além do modo.
  */
 
+import { PRODUCTION_MEDIA_ORIGIN, requirePreviewOrigin, requirePreviewProject } from './previewEnvironment';
+
 export type EditorialDraftsMode = 'memory' | 'emulator' | 'production';
 
 export interface EditorialRuntimeEnv {
@@ -19,6 +21,8 @@ export interface EditorialRuntimeEnv {
   VITE_EDITORIAL_INDEXING_ENABLED?: string;
   VITE_EDITORIAL_AI_LOCAL_ENABLED?: string;
   VITE_MEDIA_API_URL?: string;
+  VITE_EDITORIAL_ENVIRONMENT?: string;
+  VITE_FIREBASE_PROJECT_ID?: string;
 }
 
 export interface EditorialRuntimeConfig {
@@ -49,6 +53,20 @@ export const resolveEditorialRuntimeConfig = (env: EditorialRuntimeEnv = {}): Ed
   const publicationsRequested = env.VITE_EDITORIAL_PUBLICATIONS_ENABLED === 'true';
 
   let draftsConfigError: string | null = null;
+  if (env.VITE_EDITORIAL_ENVIRONMENT === 'preview') {
+    try {
+      requirePreviewProject(env.VITE_FIREBASE_PROJECT_ID);
+      requirePreviewOrigin(env.VITE_MEDIA_API_URL, PRODUCTION_MEDIA_ORIGIN, 'VITE_MEDIA_API_URL');
+      if (emulatorRequested || draftsMode === 'emulator') throw new Error('Preview: não use os emuladores locais no build remoto.');
+      if (draftsMode !== 'production' || !productionEnabled) throw new Error('Preview: configure o armazenamento editorial no projeto Firebase isolado.');
+      for (const key of ['VITE_EDITORIAL_PANEL_ENABLED', 'VITE_EDITORIAL_PUBLICATIONS_ENABLED', 'VITE_EDITORIAL_INDEXING_ENABLED']) {
+        if (env[key as keyof EditorialRuntimeEnv] !== 'true' && env[key as keyof EditorialRuntimeEnv] !== 'false') {
+          throw new Error(`Preview: configure ${key} explicitamente como true ou false.`);
+        }
+      }
+      if (env.VITE_EDITORIAL_INDEXING_ENABLED === 'true') throw new Error('Preview: a indexação deve permanecer desativada.');
+    } catch (error) { draftsConfigError = (error as Error).message; }
+  }
   if (parsedMode === 'invalid') {
     draftsConfigError = 'Modo de armazenamento editorial inválido. Use memory, emulator ou production.';
   } else if (parsedMode === 'production') {
@@ -72,7 +90,7 @@ export const resolveEditorialRuntimeConfig = (env: EditorialRuntimeEnv = {}): Ed
     mediaConfigured,
     panelEnabled,
     publicationsEnabled,
-    indexingEnabled: publicationsEnabled && env.PROD === true && env.VITE_EDITORIAL_INDEXING_ENABLED === 'true',
+    indexingEnabled: publicationsEnabled && env.PROD === true && env.VITE_EDITORIAL_ENVIRONMENT !== 'preview' && env.VITE_EDITORIAL_INDEXING_ENABLED === 'true',
     aiLocalEnabled: env.DEV === true && env.VITE_EDITORIAL_AI_LOCAL_ENABLED === 'true',
   };
 };

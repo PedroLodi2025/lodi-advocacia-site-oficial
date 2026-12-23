@@ -1,0 +1,18 @@
+# Exemplo de configuração isolada. Substituir todos os valores fictícios antes de qualquer uso.
+name = "lodi-media-preview-example"
+main = "src/index.ts"
+compatibility_date = "2026-12-14"
+workers_dev = false
+preview_urls = false
+
+[vars]
+MEDIA_API_ENABLED = "false"
+EDITORIAL_ENVIRONMENT = "preview"
+FIREBASE_PROJECT_ID = "demo-preview-example"
+PREVIEW_SITE_ORIGIN = "https://preview.example.test"
+PREVIEW_MEDIA_ORIGIN = "https://media-preview.example.test"
+ALLOWED_ORIGINS = "https://preview.example.test"
+
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "preview-example-bucket"

@@ -37,7 +37,9 @@ const notFoundResponse = (origin?: string): Response =>
   htmlResponse(renderEditorialNotFoundPage(origin), 404, 'no-store');
 
 export const onRequestGet = async (context: EditorialPagesContext): Promise<Response> => {
-  const config = editorialSeoConfigFromEnv(context.env);
+  let config;
+  try { config = editorialSeoConfigFromEnv(context.env); }
+  catch { return htmlResponse('Preview indisponível: configuração incompleta.', 503, 'no-store'); }
   if (!editorialSeoEnabled(context.env)) return notFoundResponse(config.origin);
 
   const slug = typeof context.params?.slug === 'string' ? context.params.slug : '';
@@ -53,7 +55,10 @@ export const onRequestGet = async (context: EditorialPagesContext): Promise<Resp
   if (!template) {
     return htmlResponse('Serviço temporariamente indisponível.', 503, 'no-store');
   }
-  return htmlResponse(injectEditorialSeo(template, publication, config.origin), 200, 'public, max-age=300');
+  const preview = context.env.EDITORIAL_ENVIRONMENT === 'preview';
+  const response = htmlResponse(injectEditorialSeo(template, publication, config.origin, !preview, config.mediaOrigin), 200, preview ? 'no-store' : 'public, max-age=300');
+  if (preview) response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  return response;
 };
 
 export const onRequestHead = onRequestGet;

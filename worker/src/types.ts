@@ -26,6 +26,9 @@ export interface R2BucketLike {
 export interface MediaWorkerEnv {
   MEDIA_BUCKET?: R2BucketLike;
   MEDIA_API_ENABLED?: string;
+  EDITORIAL_ENVIRONMENT?: string;
+  PREVIEW_SITE_ORIGIN?: string;
+  PREVIEW_MEDIA_ORIGIN?: string;
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_JWKS_URL?: string;
   FIRESTORE_API_BASE_URL?: string;

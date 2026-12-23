@@ -84,6 +84,7 @@ describe('S2-C — Arquitetura estática consolidada', () => {
       'test:editorial-ai-local',
       'test:editorial-preview',
       'test:editorial-media',
+      'test:preview',
     ]) {
       assert.strictEqual(typeof scripts[name], 'string', `script ausente: ${name}`);
     }
@@ -96,7 +97,7 @@ describe('S2-C — Arquitetura estática consolidada', () => {
     assert.strictEqual(scripts.check, 'tsc');
     assert.strictEqual(
       scripts.test,
-      'npm run test:deterministic && npm run test:auth && npm run test:arch && npm run test:content && npm run test:legal && npm run test:navigation && npm run test:editorial && npm run test:editorial-ai && npm run test:editorial-ai-local && npm run test:editorial-editor && npm run test:editorial-preview && npm run test:editorial-media && npm run test:media && npm run test:media-security && npm run test:worker',
+      'npm run test:deterministic && npm run test:auth && npm run test:arch && npm run test:content && npm run test:legal && npm run test:navigation && npm run test:editorial && npm run test:editorial-ai && npm run test:editorial-ai-local && npm run test:editorial-editor && npm run test:editorial-preview && npm run test:editorial-media && npm run test:media && npm run test:media-security && npm run test:worker && npm run test:preview',
     );
   });
 

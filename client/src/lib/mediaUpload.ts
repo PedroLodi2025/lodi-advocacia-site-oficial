@@ -1,4 +1,5 @@
 import { auth } from '@/lib/firebase';
+import { PRODUCTION_MEDIA_ORIGIN, requirePreviewOrigin } from './previewEnvironment';
 
 export const MEDIA_INPUT_LIMIT_BYTES = 10 * 1024 * 1024;
 export const MEDIA_OUTPUT_LIMIT_BYTES = 1 * 1024 * 1024;
@@ -35,7 +36,9 @@ const getViteEnv = (): Record<string, string | undefined> => {
   return (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env || {};
 };
 
-const configuredApiBaseUrl = (getViteEnv().VITE_MEDIA_API_URL || '').trim().replace(/\/$/, '');
+const configuredApiBaseUrl = getViteEnv().VITE_EDITORIAL_ENVIRONMENT === 'preview'
+  ? requirePreviewOrigin(getViteEnv().VITE_MEDIA_API_URL, PRODUCTION_MEDIA_ORIGIN, 'VITE_MEDIA_API_URL')
+  : (getViteEnv().VITE_MEDIA_API_URL || '').trim().replace(/\/$/, '');
 
 export const mediaConfig: MediaUploadConfig = {
   apiBaseUrl: configuredApiBaseUrl,

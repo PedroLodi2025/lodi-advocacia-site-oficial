@@ -79,7 +79,7 @@ export const localEditorialMediaPreparation = (): EditorialMediaPreparation => (
   },
 });
 
-export const r2EditorialMediaPreparation = (bucket: R2BucketLike): EditorialMediaPreparation => ({
+export const r2EditorialMediaPreparation = (bucket: R2BucketLike, mediaOrigin = PUBLIC_MEDIA_ORIGIN): EditorialMediaPreparation => ({
   async stage(asset, draftId, blob) {
     if (!getEditorialMediaKey(asset.src) || asset.kind !== 'local' || asset.format !== 'webp' || !asset.watermarked) {
       throw new Error('Referência de imagem própria inválida.');
@@ -110,7 +110,7 @@ export const r2EditorialMediaPreparation = (bucket: R2BucketLike): EditorialMedi
       if (existing.customMetadata?.visibility !== 'public-authorized' || existing.customMetadata?.sha256 !== digest) {
         throw new Error('A chave pública já pertence a outro ativo.');
       }
-      return `${PUBLIC_MEDIA_ORIGIN}/v1/media/${publicKey}`;
+      return `${mediaOrigin}/v1/media/${publicKey}`;
     }
     const staged = await bucket.get(key);
     if (!staged?.body || staged.customMetadata?.visibility !== 'private-editorial' || staged.customMetadata?.sha256 !== digest) {
@@ -123,7 +123,7 @@ export const r2EditorialMediaPreparation = (bucket: R2BucketLike): EditorialMedi
       httpMetadata: { contentType: 'image/webp', cacheControl: 'public, max-age=31536000, immutable' },
       customMetadata: { visibility: 'public-authorized', purpose: 'article-image', sha256: digest },
     }) === null) throw new Error('Não foi possível preparar o ativo para publicação.');
-    return `${PUBLIC_MEDIA_ORIGIN}/v1/media/${publicKey}`;
+    return `${mediaOrigin}/v1/media/${publicKey}`;
   },
 });
 
