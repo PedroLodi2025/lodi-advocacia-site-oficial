@@ -304,6 +304,10 @@ describe('S6-D-G-F — SEO inicial e indexação dos artigos editoriais', () => 
       assert.match(html, /<meta property="og:image" content="https:\/\/media\.lodiadvocacia\.com\.br\//);
       assert.match(html, /<script type="application\/ld\+json">/);
 
+      const inferredSlug = await articleGet({ request, env: enabledEnv });
+      assert.equal(inferredSlug.status, 200);
+      assert.match(await inferredSlug.text(), /<title>Documentos bancários \| Lodi Advocacia<\/title>/);
+
       state.publications['artigo-arquivado'] = publication('artigo-arquivado', { status: 'archived', unpublished_at: time, unpublished_by: 'admin-ficticio' });
       const archived = await articleGet({ request: new Request('https://lodiadvocacia.com.br/artigos/artigo-arquivado'), params: { slug: 'artigo-arquivado' }, env: enabledEnv });
       assert.equal(archived.status, 404);
